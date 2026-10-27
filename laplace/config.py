@@ -43,6 +43,10 @@ class Settings(BaseSettings):
 
     # Lưu trữ: SQLite theo thiết kế Sprint 1; đường dẫn tương đối tính từ repo.
     database_url: str = "sqlite:///laplace.db"
+    # Thư mục upload Telegram tạm; trong Docker trỏ vào volume /data (Sprint 8).
+    upload_dir: str = "var/uploads"
+    # 9Router chạy trên host; container dùng http://host.docker.internal:20128/v1.
+    router9_base_url: str = "http://127.0.0.1:20128/v1"
 
     # Telegram: token lấy từ @BotFather; rỗng thì lệnh --bot báo lỗi hướng dẫn.
     telegram_bot_token: str = ""

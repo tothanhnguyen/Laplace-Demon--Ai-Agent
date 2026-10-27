@@ -22,7 +22,7 @@ def _isolated_state(tmp_path, monkeypatch):
     reset_engine_for_tests("sqlite:///:memory:")
     init_db()
     memory.start_chat_admission()
-    monkeypatch.setattr(handlers, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(handlers, "upload_dir", lambda: tmp_path)
     yield
     chat.interrupt_paused_turns()
     memory.start_chat_admission()

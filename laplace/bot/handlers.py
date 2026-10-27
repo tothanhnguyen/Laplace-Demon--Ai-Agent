@@ -38,7 +38,9 @@ logger = logging.getLogger(__name__)
 router = Router(name="laplace-bot")
 
 PROCESSING_TEXT = "Đang xử lý..."
-UPLOAD_DIR = Path("var/uploads")
+def upload_dir() -> Path:
+    """Resolved at call time so configuration errors surface at use, not import."""
+    return Path(Settings().upload_dir)
 
 # Shielded tasks own their real thread and publication even if a handler detaches.
 _worker_tasks: set[asyncio.Task] = set()
@@ -332,14 +334,15 @@ async def handle_document(
     )[:128] or "tai-lieu"
     safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", document.file_unique_id)[:128] or "file"
     attachment_id = f"telegram-{safe_id}"
-    dest = UPLOAD_DIR / f"laplace-{uuid4().hex}-{safe_name}"
-    bundle = AttachmentBundle({attachment_id: dest}, managed_root=UPLOAD_DIR)
+    root = upload_dir()
+    dest = root / f"laplace-{uuid4().hex}-{safe_name}"
+    bundle = AttachmentBundle({attachment_id: dest}, managed_root=root)
     handed_off = False
     admission = asyncio.current_task()
     if admission is not None:
         _admitted_tasks.add(admission)
     try:
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
         await message.bot.download(document, destination=dest)
         if dest.stat().st_size > limit:
             await message.answer("Tài liệu tải về vượt giới hạn 10MB.")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -11,6 +12,12 @@ import pytest
 from laplace.evals.faults import FaultyTool
 from laplace.tools import base as tool_base
 from laplace.tools import errors
+
+
+def pytest_configure(config) -> None:
+    """Tests must not depend on ambient deployment env (e.g. compose env_file in Docker)."""
+    for name in [key for key in os.environ if key.startswith("LAPLACE_")]:
+        os.environ.pop(name, None)
 
 
 @pytest.fixture

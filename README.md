@@ -31,6 +31,34 @@ python -m pip install -e ".[dev]"
 cp .env.example .env
 ```
 
+## Chạy bằng Docker (Sprint 8)
+
+Cần Docker 24+ và Compose v2. Image `python:3.12-slim`, chạy user không root,
+dữ liệu (SQLite, upload) nằm trong thư mục `./data` trên máy chủ.
+
+```bash
+cp .env.example .env            # điền token Telegram, key provider, key Tavily
+docker compose build
+docker compose run --rm bot python -m pytest -q                 # kiểm thử trong container
+docker compose run --rm bot python -m laplace.evals --provider mock   # tự kiểm harness 20/20
+docker compose up -d bot                                        # bot Telegram
+docker compose --profile viewer up -d viewer                    # http://127.0.0.1:8787/tasks
+docker compose logs -f bot
+docker compose down
+```
+
+- 9Router chạy trên máy chủ: container gọi qua `host.docker.internal:20128`
+  (đã khai `extra_hosts` trong compose). Provider cloud (Gemini/OpenAI/Groq/B.AI)
+  không cần gì thêm.
+- Bộ đánh giá với model thật trong container (ghi kết quả vào volume để giữ lại):
+  `docker compose run --rm bot python -m laplace.evals --provider real --out /data/evals --run-id final-$(date +%Y%m%d)`
+  → `./data/evals/<run_id>/` trên máy chủ; mở bằng
+  `docker compose run --rm --service-ports viewer python -m laplace --viewer --host 0.0.0.0 --db sqlite:////data/evals/<run_id>/laplace.db`.
+- Linux Docker Engine: tạo thư mục dữ liệu trước và cấp quyền cho user trong
+  image (uid 1000): `mkdir -p data && sudo chown 1000:1000 data`. Docker Desktop
+  (macOS/Windows) tự ánh xạ quyền nên không cần.
+- Viewer chỉ publish trên `127.0.0.1` của máy chủ; không mở ra mạng ngoài.
+
 ## Cấu hình
 
 Các biến đều có tiền tố `LAPLACE_` (đặt trong `.env`):
@@ -44,6 +72,8 @@ Các biến đều có tiền tố `LAPLACE_` (đặt trong `.env`):
 | `LAPLACE_GROQ_API_KEY` | (trống) | Key Groq |
 | `LAPLACE_BAI_API_KEY` | (trống) | Key B.AI cho endpoint OpenAI-compatible `https://api.b.ai/v1` |
 | `LAPLACE_ROUTER9_API_KEY` | (trống) | Key gateway local 9Router tại `http://127.0.0.1:20128/v1` |
+| `LAPLACE_ROUTER9_BASE_URL` | `http://127.0.0.1:20128/v1` | Địa chỉ 9Router; trong Docker là `http://host.docker.internal:20128/v1` |
+| `LAPLACE_UPLOAD_DIR` | `var/uploads` | Thư mục upload Telegram tạm; Docker dùng `/data/uploads` |
 | `LAPLACE_LOG_LEVEL` | `INFO` | Mức log; log app dùng event/error code an toàn, log freeform của dependency bị ẩn |
 | `LAPLACE_DATABASE_URL` | `sqlite:///laplace.db` | SQLite giữ memory/tool evidence private và Trace allowlist |
 | `LAPLACE_TELEGRAM_BOT_TOKEN` | (trống) | Token bot từ @BotFather |

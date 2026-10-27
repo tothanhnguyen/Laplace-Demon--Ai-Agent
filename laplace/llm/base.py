@@ -152,10 +152,12 @@ def get_provider(name: str | None = None) -> LLMProvider:
 
     from laplace.llm.openai_provider import OpenAIProvider
 
+    # The local gateway address is deployment-specific (host vs. container).
+    base_url = Settings().router9_base_url if name == "router9" else preset.base_url
     return OpenAIProvider(
         api_key=api_key,
         model=model,
-        base_url=preset.base_url,
+        base_url=base_url,
         name=name,
         pricing=preset.pricing,
         output_cap_parameter=preset.output_cap_parameter,

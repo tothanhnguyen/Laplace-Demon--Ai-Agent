@@ -38,3 +38,6 @@ experiments/results/*
 !experiments/results/20260912T105242Z/**
 !experiments/results/20260916T145221Z/
 !experiments/results/20260916T145221Z/**
+
+# Docker volume (SQLite, upload, eval runs)
+data/

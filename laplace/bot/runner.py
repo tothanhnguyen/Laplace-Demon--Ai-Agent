@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 def cleanup_orphan_uploads() -> None:
     """Only remove our direct managed files; never traverse a symlink/directory."""
-    root = handlers.UPLOAD_DIR
+    root = handlers.upload_dir()
     if not root.exists() or root.is_symlink() or not root.is_dir():
         return
     for path in root.iterdir():

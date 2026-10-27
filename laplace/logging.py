@@ -15,7 +15,8 @@ from typing import Any
 from urllib.parse import unquote
 
 SAFE_STOP_REASONS = frozenset({
-    "final", "final_after_tool_budget", "final_after_context_recovery", "schema_failure",
+    "final", "final_after_tool_budget", "final_after_search_limit",
+    "final_after_context_recovery", "schema_failure",
     "context_overflow", "execution_error", "effect_incomplete", "cancelled", "step_limit",
     "time_limit", "cost_limit", "budget_unavailable", "repeated_error", "awaiting_approval",
     "approval_invalid", "approval_invalidated", "approval_failed", "approval_cancelled",
@@ -24,6 +25,7 @@ SAFE_STOP_REASONS = frozenset({
 })
 SAFE_EVENTS = SAFE_STOP_REASONS | {
     "tool_call", "compaction_backlog", "unknown_event", "verification", "restart_notice",
+    "search_limit",
 }
 SAFE_STATUSES = frozenset({
     "pending", "running", "awaiting_approval", "approved", "rejected", "expired", "executing",

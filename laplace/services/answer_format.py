@@ -54,6 +54,7 @@ _STOP_TEXTS: dict[str, str] = {
 # Short Vietnamese reason shown under Giới hạn for every non-final terminal event.
 EVENT_LABELS: dict[str, str] = {
     "step_limit": "hết số bước công cụ",
+    "final_after_search_limit": "đã dùng hết 3 lượt tìm kiếm web, trả lời từ kết quả đã có",
     "time_limit": "hết thời gian xử lý",
     "cost_limit": "chạm ngân sách chi phí",
     "budget_unavailable": "không xác định được ngân sách",

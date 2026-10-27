@@ -310,7 +310,11 @@ def all_tools() -> dict[str, ToolSpec]:
 
 def specs_for_llm(names: Collection[str] | None = None) -> list[dict[str, Any]]:
     tools = all_tools()
-    selected = tools.values() if names is None else (tools[name] for name in names if name in tools)
+    # Registry (sorted) order regardless of the caller's set iteration order, so the
+    # prompt is byte-identical across processes and runs.
+    selected = tools.values() if names is None else (
+        spec for name, spec in tools.items() if name in names
+    )
     return [spec.llm_spec() for spec in selected]
 
 

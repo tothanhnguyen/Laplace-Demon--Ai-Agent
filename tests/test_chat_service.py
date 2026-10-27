@@ -26,6 +26,7 @@ from laplace.models import (
     Trace,
     User,
 )
+from laplace.prompts import system_message
 from laplace.services import approvals, chat, memory
 from laplace.services.budget import TurnBudget
 from laplace.services.chat import handle_message
@@ -1234,7 +1235,13 @@ def test_explicit_web_research_recovers_evidence_when_tool_context_overflows(
     monkeypatch.setattr(
         chat,
         "Settings",
-        lambda: Settings(_env_file=None, context_max_chars=11_000, timezone="UTC"),
+        # 11_000 was tuned for the full tool block; keep the same headroom over the
+        # web-only block the plain turn now sends (Sprint 8 C1).
+        lambda: Settings(
+            _env_file=None, timezone="UTC",
+            context_max_chars=len(system_message(tool_names=chat.WEB_TOOLS)["content"])
+            + (11_000 - len(system_message()["content"])),
+        ),
     )
     mock = _install_mock(
         monkeypatch,

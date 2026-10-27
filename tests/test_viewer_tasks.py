@@ -88,10 +88,12 @@ def test_viewer_never_mutates_the_database_and_hides_openapi(client) -> None:
         create_app("sqlite:////nonexistent/dir/laplace.db")
 
 
-def test_viewer_binds_loopback_only(monkeypatch) -> None:
+def test_viewer_binds_loopback_by_default(monkeypatch) -> None:
     captured = {}
     monkeypatch.setattr(viewer_main.uvicorn, "run", lambda app, **kw: captured.update(kw))
     monkeypatch.setattr(viewer_main, "create_app", lambda url: object())
     viewer_main.serve(port=9999)
     assert captured["host"] == "127.0.0.1" and captured["port"] == 9999
-    assert "host" not in inspect.signature(viewer_main.serve).parameters
+    assert inspect.signature(viewer_main.serve).parameters["host"].default == "127.0.0.1"
+    viewer_main.main(["--host", "0.0.0.0", "--port", "9998"])  # container mode is explicit
+    assert captured["host"] == "0.0.0.0" and captured["port"] == 9998

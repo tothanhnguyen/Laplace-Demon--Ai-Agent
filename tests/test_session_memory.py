@@ -554,7 +554,7 @@ def test_compaction_settlement_failure_does_not_advance_watermark(monkeypatch) -
         "Settings",
         lambda: Settings(
             _env_file=None,
-            context_max_chars=len(system_message()["content"]) + 2_500,
+            context_max_chars=_runtime_system_chars() + 2_500,
         ),
     )
     with session_scope() as session:
@@ -619,21 +619,21 @@ def _run_context_turn(user_id: int, text_value: str, provider: _ContextAwareMock
 
 
 def _runtime_system_chars() -> int:
-    return len(
-        system_message(
-            {
-                "now_utc": "2026-09-21T00:00:00+00:00",
-                "timezone": "UTC",
-                "transport": "telegram",
-                "is_private_chat": True,
-                "required_effects": [],
-                "effect_outcomes": {},
-                "document_progress": {},
-                "completed_documents": [],
-                "attachment_ids": [],
-            }
-        )["content"]
-    )
+    """System message size of a plain turn: prompt + runtime facts + web tools only (C1)."""
+    load_builtin_tools()
+    facts = {
+        "now_utc": "2026-09-21T00:00:00+00:00",
+        "timezone": "UTC",
+        "transport": "telegram",
+        "is_private_chat": True,
+        "required_effects": [],
+        "effect_outcomes": {},
+        "document_progress": {},
+        "completed_documents": [],
+        "attachment_ids": [],
+    }
+    return len(system_message(facts, tool_names=chat.WEB_TOOLS)["content"])
+
 
 
 def _latest_summary(user_id: int) -> tuple[str | None, int | None]:

@@ -40,6 +40,7 @@ def main() -> None:
         help="serve the read-only observation pages on 127.0.0.1 (Sprint 7)",
     )
     parser.add_argument("--port", type=int, default=8787, help="viewer port")
+    parser.add_argument("--host", default="127.0.0.1", help="viewer bind (0.0.0.0 only in Docker)")
     parser.add_argument("--db", default=None, help="viewer database URL override")
     # Giữ tương thích với entrypoint cũ: tham số chưa được hỗ trợ không làm
     # hỏng lệnh mặc định trong giai đoạn bootstrap.
@@ -54,7 +55,7 @@ def main() -> None:
     if arguments.viewer:
         from laplace.viewer.__main__ import serve
 
-        serve(port=arguments.port, database_url=arguments.db)
+        serve(port=arguments.port, database_url=arguments.db, host=arguments.host)
         return
 
     if arguments.chat:
