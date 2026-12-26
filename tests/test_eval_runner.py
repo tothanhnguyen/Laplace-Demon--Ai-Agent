@@ -140,3 +140,45 @@ def test_report_files_and_rows_are_written(tmp_path) -> None:
         rows = list(session.scalars(select(EvalResult).where(EvalResult.run_id == run_pk)))
         assert run.run_id == "t4" and run.total == 1 and rows[0].case_id == "n01-ok"
         assert json.loads(rows[0].checks_json)[0]["kind"] == "task_status"
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_benchmark_counts_compaction_and_never_rewards_missing_usage(tmp_path, missing):
+    from laplace.evals import benchmark
+    from laplace.llm.base import LLMResult
+    from laplace.llm.mock import account_mock_result
+
+    class Probe:
+        name = "probe"
+
+        def complete(self, messages, *, options, json_schema=None):
+            compact = "action" not in json_schema["properties"]
+            prompt = "\n".join(m["content"] for m in messages)
+            remembers = "B7-419" in prompt
+            catalog = '"name":"create_reminder"' in prompt
+            # Reject a generated summary so the real extractive fallback is used.
+            action = None if compact else {
+                "action": "final", "final_answer": "B7-419" if remembers else "Không nhớ",
+            }
+            response = LLMResult(
+                model="probe", parsed=action, prompt_tokens=100 if catalog else 25,
+                completion_tokens=5, usage_known=not (missing and compact),
+            )
+            return account_mock_result(response, messages, options=options, provider=self.name)
+
+    progress = []
+    result = benchmark.run(tmp_path, [], "probe", Probe(), "suite",
+                           lambda done, passed, name: progress.append(done))
+    assert progress == list(range(9))
+    baseline, window, optimized = result["rows"]
+    assert baseline["tokens"] == 315 and baseline["passed"] == 3
+    assert window["tokens"] == 315 and window["passed"] == 0
+    assert [r["strategy"] for r in result["rounds"][::3]] == ["full", "window10", "sprint3"]
+    if missing:
+        assert optimized["unknown"] == optimized["errors"] == 3
+        assert optimized["tokens"] is None and optimized["savings_pct"] is None
+    else:
+        assert optimized["passed"] == 3
+        assert optimized["calls"] > 3
+        assert optimized["tokens"] == optimized["calls"] * 30
+        assert optimized["savings_pct"] == pytest.approx(100 * (1 - optimized["tokens"] / 315))

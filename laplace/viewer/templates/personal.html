@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+{% block title %}Trợ lý cá nhân · Laplace{% endblock %}
+{% block context_label %}Giờ Việt Nam · UTC+7{% endblock %}
+{% block head %}
+<style>
+.assistant { max-width: 890px; margin: auto; overflow-wrap: anywhere; }
+.assistant .stack { gap: 14px; }
+.assistant p { margin: 0; }
+.assistant .field { max-width: none; gap: 7px; }
+.assistant .muted, .assistant summary { font-size: .9rem; }
+.assistant .panel-head { flex-wrap: wrap; }
+.assistant summary { cursor: pointer; font-weight: 600; }
+.assistant details[open] summary { margin-bottom: 12px; }
+.assistant .pair { display: block; padding: 12px; border-radius: 8px; background: var(--soft); user-select: all; }
+.assistant .activity { display: flex; flex-wrap: wrap; gap: 4px 20px; justify-content: space-between; }
+.assistant .two-up { align-items: start; }
+</style>
+{% endblock %}
+{% macro fields() %}
+<input type="hidden" name="csrf_token" value="{{ request.state.logout_csrf }}">
+<input type="hidden" name="revision" value="{{ c.revision }}">
+{% endmacro %}
+{% block content %}
+<header class="page-head"><div><h1>Trợ lý cá nhân</h1>
+<p>Nhận lịch trong ngày qua Telegram lúc 7 giờ sáng, giờ Việt Nam.</p></div></header>
+<div class="assistant stack">
+  {% if notice %}<p role="status" class="panel panel-body">{{ notice }}</p>{% endif %}
+  <div class="two-up">
+    <section class="panel">
+      <header class="panel-head"><h2>Telegram</h2><span class="badge">{{ 'Đã ghép' if c.owner and not mismatch else 'Chưa ghép' }}</span></header>
+      <div class="panel-body stack">
+        {% if mismatch %}
+        <p role="alert">Kết nối Telegram không còn khớp với lịch. Tải lại trang để kiểm tra hoặc ngắt kết nối trước khi ghép lại.</p>
+        {% elif c.owner %}
+        <p>Chat riêng · <code>{{ c.owner }}</code></p>
+        {% if members %}<p class="muted">Chỉ tài khoản Telegram này có thể trò chuyện với bot và truy cập dữ liệu của bạn. Chọn model trong mục AI trước khi gửi câu hỏi hoặc tài liệu.</p>{% endif %}
+        {% elif pairing %}
+        <p>Gửi lệnh này trong chat riêng với bot, sau đó quay lại đây.</p>
+        <code class="pair">/pair {{ pairing }}</code>
+        <p class="muted">Chỉ dùng một lần trong 10 phút. Không chia sẻ mã.</p>
+        {% if members %}<p class="muted">Chỉ ghép Telegram của bạn. Sau khi ghép, bạn không thể chuyển dữ liệu sang tài khoản Telegram khác.</p>{% endif %}
+        <div><a class="button" href="/personal">Kiểm tra kết nối</a></div>
+        {% else %}
+        <p class="muted">Ghép chat riêng với bot để nhận lịch và duyệt đề xuất. Không gửi vào nhóm.</p>
+        {% if members %}<p class="muted">Nếu đã từng ghép, hãy dùng lại đúng tài khoản Telegram đó. Mã mới sẽ thay thế mã cũ.</p>{% endif %}
+        <form method="post" action="/personal/pair">{{ fields() }}<button>Tạo mã ghép</button></form>
+        {% endif %}
+      </div>
+    </section>
+    <section class="panel">
+      <header class="panel-head"><h2>Bản tin sáng</h2><span class="badge">{{ 'Đã bật' if c.digest and c.owner and not mismatch else 'Đang tắt' }}</span></header>
+      <div class="panel-body stack">
+        <p class="muted">Mỗi ngày lúc 07:00, bot gửi các sự kiện đã lưu trong lịch Laplace.</p>
+        {% if c.owner and not mismatch %}
+        <form method="post" action="/personal/policy">{{ fields() }}
+          <button name="digest" value="{{ 'off' if c.digest else 'on' }}">{{ 'Tắt bản tin' if c.digest else 'Bật bản tin' }}</button>
+        </form>
+        {% else %}<p class="muted">Ghép Telegram để bật bản tin.</p>{% endif %}
+      </div>
+    </section>
+  </div>
+  <section class="panel">
+    <header class="panel-head"><h2>Lịch Laplace</h2></header>
+    <div class="panel-body stack">
+      <p>Gửi tệp TXT, PDF, DOCX hoặc ICS tối đa 5 MB kèm <code>/calendar</code> trong chat riêng. Bot chỉ lưu lịch trên máy chủ sau khi bạn bấm <strong>Thêm lịch</strong>.</p>
+      <p class="muted">Model AI đang chọn sẽ đọc trích đoạn có dấu hiệu lịch. Đề xuất hết hạn sau 15 phút. Dùng <code>/today</code> để xem lịch hôm nay.</p>
+    </div>
+  </section>
+  <section class="panel">
+    <header class="panel-head"><h2>Hoạt động gần đây</h2></header>
+    <div class="panel-body stack">
+      {% for row in history %}<p class="activity"><span>{{ row.note }}</span><time class="muted">{{ clock(row.stamp) }}</time></p>
+      {% else %}<p class="muted">Chưa có hoạt động.</p>{% endfor %}
+    </div>
+  </section>
+  {% if c.owner or pairing or members %}
+  <details class="panel panel-body"><summary>Ngắt kết nối</summary>
+    <form action="/personal/reset" method="post" class="stack">{{ fields() }}
+      <p class="muted">Bỏ ghép Telegram và xoá toàn bộ lịch Laplace, đề xuất, nhật ký trợ lý. Không thể hoàn tác.</p>
+      {% if members %}<p class="muted">Mã ghép đang chờ sẽ hết hiệu lực. Lịch sử trò chuyện vẫn thuộc về tài khoản này và chỉ có thể ghép lại với Telegram cũ.</p>{% endif %}
+      <div><button class="button--secondary">Xác nhận ngắt kết nối</button></div>
+    </form>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

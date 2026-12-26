@@ -1,0 +1,29 @@
+services:
+  bot:
+    build: .
+    image: laplace-demon:latest
+    env_file: .env
+    environment:
+      LAPLACE_DATABASE_URL: sqlite:////data/laplace.db
+      LAPLACE_UPLOAD_DIR: /data/uploads
+      LAPLACE_ROUTER9_BASE_URL: http://host.docker.internal:20128/v1
+    volumes:
+      - ./data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  viewer:
+    image: laplace-demon:latest
+    profiles: ["viewer"]
+    # Needs only the database; keep Telegram/provider secrets out of this container.
+    environment:
+      LAPLACE_DATABASE_URL: sqlite:////data/laplace.db
+    # Inside the container the server must bind all interfaces; the host side
+    # publishes the port on 127.0.0.1 only, so it stays loopback for the machine.
+    command: ["python", "-m", "laplace", "--viewer", "--host", "0.0.0.0", "--port", "8787",
+              "--db", "sqlite:////data/laplace.db"]
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8787:8787"

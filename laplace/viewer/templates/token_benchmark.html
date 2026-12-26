@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% from "_ui.html" import back, badge, icon, metric %}
+{% set mock = benchmark.provider_mode == 'mock' %}
+{% block title %}So sánh tối ưu token · {{ benchmark.model|safe_text }}{% endblock %}
+{% block head %}
+<style>
+.token-report { overflow-wrap:anywhere; }
+.token-report .panel-head, .token-report .heading-actions { flex-wrap:wrap; }
+.token-report .heading-actions { justify-content:center; }
+.token-report .back-link { min-height:44px; }
+.token-report .note { font-size:.88rem; }
+.token-report .notice { border-left:3px solid var(--ink); padding:12px 16px; background:var(--soft); }
+.token-report summary { min-height:44px; padding-block:10px; }
+.token-report th, .token-report td { vertical-align:middle; }
+.token-report thead th { text-align:right; min-width:8em; width:24%; }
+.token-report th:first-child { position:sticky; left:0; min-width:8em; text-align:left; }
+.token-report tbody th { background:var(--surface); font-weight:500; }
+.token-report .key > * { background:var(--soft); font-weight:650; }
+.token-report .round-order { font-weight:400; }
+@media (max-width:720px) {
+  .token-report th, .token-report td { padding:9px 8px; }
+  .token-report th:first-child { width:7em; min-width:7em; }
+  .token-report .record:has(table) { padding-inline:0; }
+  .token-report .record:has(table) summary { padding-inline:14px; }
+}
+</style>
+{% endblock %}
+
+{% macro counts(rows, title, key) -%}
+<tr>
+  <th scope="row">{{ title }}</th>
+  {% for row in rows %}
+  <td class="num">{{ '{:,}'.format(row[key])|replace(',', '.') if row[key] is number else '—' }}</td>
+  {% endfor %}
+</tr>
+{%- endmacro %}
+
+{% macro comparison(rows, heading) -%}
+<div class="scroll-table" tabindex="0" role="region" aria-labelledby="{{ heading }}">
+  <table aria-labelledby="{{ heading }}">
+    <thead><tr>
+      <th scope="col">Chỉ số</th>
+      {% for row in rows %}<th scope="col">{{ row.label|safe_text }}</th>{% endfor %}
+    </tr></thead>
+    <tbody>
+      {% if not mock %}
+      {{ counts(rows, 'Tổng token', 'tokens') }}
+      <tr class="key">
+        <th scope="row">So với Baseline</th>
+        {% for row in rows %}
+        <td class="num">
+          {% if row.strategy == 'full' %}Mốc so sánh
+          {% elif row.savings_pct is not number %}—
+          {% elif row.savings_pct == 0 %}Không đổi
+          {% else %}{{ 'Giảm' if row.savings_pct > 0 else 'Tăng' }} {{ '%.2f'|format(row.savings_pct|abs)|replace('.', ',') }}%
+          {% endif %}
+        </td>
+        {% endfor %}
+      </tr>
+      {{ counts(rows, 'Token đầu vào', 'input_tokens') }}
+      {{ counts(rows, 'Token đầu ra', 'output_tokens') }}
+      {% endif %}
+      <tr>
+        <th scope="row">{{ 'Kịch bản đạt' if mock else 'Lượt đạt' }} / tổng</th>
+        {% for row in rows %}<td class="num">{{ row.passed }} / {{ row.total }}</td>{% endfor %}
+      </tr>
+      <tr>
+        <th scope="row">Tỷ lệ đạt</th>
+        {% for row in rows %}
+        <td class="num">{% if row.total %}{{ '%.1f'|format(100 * row.passed / row.total)|replace('.', ',') }}%{% else %}—{% endif %}</td>
+        {% endfor %}
+      </tr>
+      {{ counts(rows, 'Lời gọi mô phỏng' if mock else 'Lời gọi mô hình', 'calls') }}
+      {{ counts(rows, 'Thời gian (ms)', 'duration_ms') }}
+      {{ counts(rows, 'Lượt lỗi', 'errors') }}
+      {% if not mock %}{{ counts(rows, 'Lời gọi thiếu số liệu token', 'unknown') }}{% endif %}
+    </tbody>
+  </table>
+</div>
+{%- endmacro %}
+
+{% block content %}
+<div class="token-report">
+  {{ back('/evals', 'Tất cả lần đánh giá') }}
+  <header class="page-head">
+    <div>
+      <h1>So sánh tối ưu token</h1>
+      <p>{{ benchmark.started_at|fmt_dt }}{% if benchmark.finished_at %} → {{ benchmark.finished_at|fmt_dt }}{% endif %} UTC</p>
+    </div>
+    <div class="heading-actions">
+      <a class="button" href="/evals/{{ benchmark.run_id }}.pdf">{{ icon('download') }} Tải báo cáo PDF</a>
+      <a class="button button--secondary" href="/evals/{{ benchmark.run_id }}.csv">{{ icon('download') }} Xuất CSV</a>
+    </div>
+  </header>
+  <div class="stack">
+    {% if mock %}
+    <p class="notice"><strong>Mô phỏng chỉ kiểm tra quy trình.</strong> Câu trả lời có sẵn trong kịch bản. Lần chạy này không đo token hay độ chính xác của AI.</p>
+    {% elif benchmark.rows|sum(attribute='errors') or benchmark.rows|sum(attribute='unknown') %}
+    <p class="notice"><strong>Số liệu chưa đầy đủ.</strong> Có lượt chạy lỗi hoặc lời gọi thiếu số liệu token. Dấu “—” chỉ số liệu chưa có hoặc không đủ điều kiện so sánh, không phải số 0.</p>
+    {% endif %}
+    <dl class="metrics panel" aria-label="Tổng quan lần so sánh">
+      {{ metric('Mô hình', 'Mô phỏng' if mock else benchmark.model|safe_text) }}
+      {{ metric('Số vòng', benchmark.repeats, benchmark.case_count ~ ' tình huống × ' ~ (benchmark.rows|length) ~ ' chiến lược mỗi vòng') }}
+      {{ metric('Lượt mô phỏng đạt' if mock else 'Lượt đạt', benchmark.passed ~ ' / ' ~ benchmark.total) }}
+      {{ metric('Chi phí ghi nhận (USD)', 'Không áp dụng' if mock else ('%.6f'|format(benchmark.cost_usd) if benchmark.cost_usd is number else 'Chưa rõ'), '' if mock else 'Chỉ tính phần đã biết') }}
+    </dl>
+    <section class="panel" aria-labelledby="totals">
+      <div class="panel-head">
+        <div>
+          <h2 id="totals">Tổng cộng {{ benchmark.repeats }} vòng</h2>
+          <p class="muted note">Các chiến lược dùng cùng mô hình, tình huống và dữ liệu web cố định.</p>
+        </div>
+        {{ badge(benchmark.provider_mode) }}
+      </div>
+      {{ comparison(benchmark.rows, 'totals') }}
+      {% if not mock %}
+      <p class="record muted note">So sánh tổng token đầu vào và đầu ra với Baseline. Đọc mức giảm cùng tỷ lệ đạt. Lượt lỗi gồm lỗi thực thi hoặc thiếu số liệu token. Dấu “—” nghĩa là chưa có số liệu hoặc không thể so sánh.</p>
+      {% endif %}
+    </section>
+    <section class="panel" aria-labelledby="rounds">
+      <div class="panel-head">
+        <div>
+          <h2 id="rounds">Chi tiết từng vòng</h2>
+          <p class="muted note">Các cột theo thứ tự chạy trong vòng.{% if not mock %} Mỗi vòng so với Baseline của chính vòng đó.{% endif %}</p>
+        </div>
+      </div>
+      {% for number, rows in benchmark.rounds|groupby('round') %}
+      <details class="record">
+        <summary id="round-{{ number }}">Vòng {{ number }} <span class="muted note round-order">· {{ rows|map(attribute='label')|join(' → ')|safe_text }}</span></summary>
+        {{ comparison(rows, 'round-' ~ number) }}
+      </details>
+      {% endfor %}
+    </section>
+    <details class="panel panel-body note">
+      <summary>Phương pháp và bộ tình huống</summary>
+      <p>Không tính các bài kiểm tra lịch cá nhân. Bộ tình huống có bài kiểm tra khả năng nhớ lại thông tin trong lịch sử dài.</p>
+      <ul class="checks">
+        <li><strong>Baseline:</strong> gửi toàn bộ lịch sử và định nghĩa của tất cả công cụ.</li>
+        <li><strong>Sliding Window:</strong> gửi tối đa 9 tin nhắn trước và tin hiện tại, cùng định nghĩa của tất cả công cụ.</li>
+        <li><strong>Laplace Optimized:</strong> giới hạn ngữ cảnh như khi vận hành, dùng tóm tắt, thẻ tác vụ và chọn công cụ theo yêu cầu.</li>
+      </ul>
+      <p class="muted">Mã bộ tình huống (SHA-256): <code>{{ benchmark.suite|safe_text }}</code></p>
+    </details>
+  </div>
+</div>
+{% endblock %}

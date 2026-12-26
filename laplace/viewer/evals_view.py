@@ -6,7 +6,7 @@ import csv
 import io
 from typing import Any
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import Integer, cast, func, inspect, select
 from sqlalchemy.orm import Session
 
 from laplace.evals.cases import GROUPS
@@ -31,7 +31,8 @@ def run_detail(session: Session, run_id: str) -> dict[str, Any] | None:
     if run is None:
         return None
     groups = session.execute(
-        select(EvalResult.group, func.count(EvalResult.id), func.sum(EvalResult.passed))
+        select(EvalResult.group, func.count(EvalResult.id),
+               func.sum(cast(EvalResult.passed, Integer)))
         .where(EvalResult.run_id == run.id).group_by(EvalResult.group)
     ).all()
     order = {name: index for index, name in enumerate(GROUPS)}

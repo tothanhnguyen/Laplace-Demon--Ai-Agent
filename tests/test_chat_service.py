@@ -26,6 +26,7 @@ from laplace.models import (
     Trace,
     User,
 )
+from laplace.prompts import system_message
 from laplace.services import approvals, chat, memory
 from laplace.services.budget import TurnBudget
 from laplace.services.chat import handle_message
@@ -87,6 +88,18 @@ def _install_mock(monkeypatch, script):
     mock = MockLLM(script=script)
     monkeypatch.setattr(chat, "get_provider", lambda: mock)
     return mock
+
+
+def test_telegram_group_prompt_never_includes_senders_private_history(monkeypatch):
+    mock = _install_mock(monkeypatch, [
+        {"action": "final", "final_answer": "private-reply-123"},
+        {"action": "final", "final_answer": "group-reply-456"},
+    ])
+    handle_message(4321, "owner", "private-message-123")
+    handle_message(4321, "owner", "group-message-456", is_private_chat=False)
+    prompt = str(mock.calls[-1]["messages"])
+    assert "group-message-456" in prompt
+    assert "private-message-123" not in prompt and "private-reply-123" not in prompt
 
 
 def _configure_reminder_tool(monkeypatch) -> None:
@@ -1234,7 +1247,13 @@ def test_explicit_web_research_recovers_evidence_when_tool_context_overflows(
     monkeypatch.setattr(
         chat,
         "Settings",
-        lambda: Settings(_env_file=None, context_max_chars=11_000, timezone="UTC"),
+        # 11_000 was tuned for the full tool block; keep the same headroom over the
+        # web-only block the plain turn now sends (Sprint 8 C1).
+        lambda: Settings(
+            _env_file=None, timezone="UTC",
+            context_max_chars=len(system_message(tool_names=chat.WEB_TOOLS)["content"])
+            + (11_000 - len(system_message()["content"])),
+        ),
     )
     mock = _install_mock(
         monkeypatch,

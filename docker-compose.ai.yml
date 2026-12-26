@@ -1,0 +1,29 @@
+# Enable only behind the authenticated HTTPS proxy described in README.md.
+services:
+  bot:
+    environment:
+      LAPLACE_AI_CONFIG_DIR: /run/laplace-ai
+      LAPLACE_CHATGPT_DIR: /run/laplace-chatgpt
+      LAPLACE_PERSONAL_DIR: /run/laplace-personal
+      LAPLACE_ACCOUNTS_DIR: /run/laplace-accounts
+    volumes:
+      - ../laplace-ai:/run/laplace-ai:ro
+      - ../laplace-chatgpt:/run/laplace-chatgpt
+      - ../laplace-personal:/run/laplace-personal
+      - ../laplace-accounts:/run/laplace-accounts
+  viewer:
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file: ../laplace-proxy.env
+    environment:
+      LAPLACE_DASHBOARD_AUTH: "1"
+      LAPLACE_AI_CONFIG_DIR: /run/laplace-ai
+      LAPLACE_CHATGPT_DIR: /run/laplace-chatgpt
+      LAPLACE_PERSONAL_DIR: /run/laplace-personal
+      LAPLACE_ACCOUNTS_DIR: /run/laplace-accounts
+    volumes:
+      - ../laplace-ai:/run/laplace-ai
+      - ../laplace-chatgpt:/run/laplace-chatgpt
+      - ../laplace-personal:/run/laplace-personal
+      - ../laplace-accounts:/run/laplace-accounts

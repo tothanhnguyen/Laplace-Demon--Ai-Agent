@@ -155,7 +155,7 @@ def test_document_turn_uses_opaque_attachment_and_cleans_file(tmp_path, monkeypa
         attachment_bundle.cleanup_worker()
         release_turn(lease)
 
-    monkeypatch.setattr(handlers, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(handlers, "upload_dir", lambda: tmp_path)
     monkeypatch.setattr(handlers, "_run_telegram_turn", fake_turn)
     _call(handlers.handle_document(message, 6203, "user"))
     _call(handlers.handle_document(message, 6203, "user"))
@@ -517,7 +517,7 @@ def test_paused_admission_prevents_download_and_preserves_uploaded_generation(
     path = tmp_path / "laplace-retained.txt"
     path.write_text("original paused upload", encoding="utf-8")
     bundle = AttachmentBundle({"file": path}, managed_root=tmp_path)
-    monkeypatch.setattr(handlers, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(handlers, "upload_dir", lambda: tmp_path)
 
     async def scenario():
         record = await _pause(bot, bundle=bundle)
@@ -688,7 +688,7 @@ def test_download_failure_or_oversize_releases_admission_and_owned_file(
     message.bot = Bot()
     message.caption = None
     message.document = SimpleNamespace(file_size=1, file_name="upload.txt", file_unique_id="same")
-    monkeypatch.setattr(handlers, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(handlers, "upload_dir", lambda: tmp_path)
     monkeypatch.setattr(
         handlers,
         "Settings",

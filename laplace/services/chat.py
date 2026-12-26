@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from laplace import repo
+from laplace.accounts import configured, current_account
 from laplace.config import Settings
 from laplace.context import (
     DOCUMENT_TOOL_OBSERVATION_MAX_CHARS,
@@ -55,6 +56,7 @@ from laplace.services.memory import (
     paused_token,
     release_turn,
 )
+from laplace.settings_store import SettingsStoreError
 from laplace.tools.base import (
     ApprovalRequired,
     ToolContext,
@@ -67,6 +69,9 @@ from laplace.tools.base import (
 from laplace.tools.errors import classify_result
 
 MAX_SCHEMA_RETRIES = 2
+# Sprint 8 R4: a fourth web_search in one turn is not executed; the turn answers
+# from the evidence already gathered instead of burning the remaining steps.
+MAX_WEB_SEARCHES_PER_TURN = 3
 MAX_REQUIRED_EFFECT_CORRECTIONS = 2
 HISTORY_LIMIT = 10
 COMPACTION_PAGE_MESSAGES = 8
@@ -74,6 +79,10 @@ SPRINT3_TAIL_MESSAGES = 32
 ContextStrategy = Literal["full", "window10", "sprint3"]
 Transport = Literal["telegram", "cli"]
 ContextObserver = Callable[[dict[str, Any]], None]
+_AI_REQUIRED = (
+    "Chưa có model AI dùng được cho cuộc trò chuyện này. "
+    "Mở mục Kết nối AI trên Laplace để lưu API key hoặc bật ChatGPT cho Telegram của bạn."
+)
 
 
 _REMINDER_DIRECTIVES = {
@@ -101,12 +110,33 @@ _WEB_SEARCH_STARTS = (
 )
 _SOURCE_READ_REQUESTS = (
     "đọc ít nhất một nguồn",
+    "đọc một nguồn",
+    "ít nhất một nguồn",
     "đọc nguồn",
     "đọc trang nguồn",
     "read at least one source",
     "read a source",
     "read the source",
 )
+# Phrases asking for more than one page; the runtime then insists on two distinct
+# successful fetch_page reads before accepting a final answer (Sprint 8 R1).
+_MULTI_SOURCE_READ_REQUESTS = (
+    "ít nhất hai nguồn",
+    "at least two sources",
+    "đọc hai nguồn",
+    "đọc 2 nguồn",
+    "đọc ba nguồn",
+    "đọc 3 nguồn",
+    "đọc các nguồn",
+    "đọc nhiều nguồn",
+    "đọc nguồn thứ hai",
+    "đọc hai trang",
+    "read two sources",
+    "read both sources",
+    "read the sources",
+    "read several sources",
+)
+MAX_REQUIRED_SOURCE_READS = 2
 
 
 def _has_directive(text: str, directive: str) -> bool:
@@ -117,35 +147,66 @@ def _has_directive(text: str, directive: str) -> bool:
     )
 
 
-def _required_web_tools(text: str) -> frozenset[str]:
-    """Require web retrieval only when the current message explicitly asks for it."""
+def _is_explicit_web_request(text: str) -> bool:
     normalized = text.casefold()
     clauses = re.split(r"[\n;.!?]+", normalized)
-    if not any(
-        clause.strip().startswith(_WEB_SEARCH_STARTS)
-        for clause in clauses
-        if clause.strip()
-    ):
+    return any(
+        clause.strip().startswith(_WEB_SEARCH_STARTS) for clause in clauses if clause.strip()
+    )
+
+
+def _required_source_reads(text: str) -> int:
+    """How many distinct pages an explicit web request asks to read (0, 1 or 2)."""
+    if not _is_explicit_web_request(text):
+        return 0
+    normalized = text.casefold()
+    if any(phrase in normalized for phrase in _MULTI_SOURCE_READ_REQUESTS):
+        return MAX_REQUIRED_SOURCE_READS
+    if any(phrase in normalized for phrase in _SOURCE_READ_REQUESTS):
+        return 1
+    return 0
+
+
+def _required_web_tools(text: str) -> frozenset[str]:
+    """Require web retrieval only when the current message explicitly asks for it."""
+    if not _is_explicit_web_request(text):
         return frozenset()
     required = {"web_search"}
-    if any(phrase in normalized for phrase in _SOURCE_READ_REQUESTS):
+    if _required_source_reads(text) >= 1:
         required.add("fetch_page")
     return frozenset(required)
+
+
+def _unread_search_urls(
+    search_urls: tuple[str, ...], fetch_attempted_urls: tuple[str, ...]
+) -> tuple[str, ...]:
+    return tuple(url for url in search_urls if url not in fetch_attempted_urls)
 
 
 def _pending_web_tools(
     required: frozenset[str],
     attempted: set[str],
     search_urls: tuple[str, ...],
+    *,
+    fetch_attempted_urls: tuple[str, ...] = (),
+    fetch_attempts: int | None = None,
+    required_reads: int = 1,
 ) -> tuple[str, ...]:
-    """Return explicit web obligations that are executable with available evidence."""
+    """Return explicit web obligations that are executable with available evidence.
+
+    ``fetch_page`` stays pending until as many reads as requested were attempted
+    (``fetch_attempts`` counts executions, not URLs: one read may record both the
+    requested and the canonical URL). A failed attempt counts, so a dead page
+    cannot loop; only unread search URLs are offered.
+    """
     pending: list[str] = []
     if "web_search" in required and "web_search" not in attempted:
         pending.append("web_search")
+    attempts = len(fetch_attempted_urls) if fetch_attempts is None else fetch_attempts
     if (
         "fetch_page" in required
-        and "fetch_page" not in attempted
-        and search_urls
+        and attempts < max(1, required_reads)
+        and _unread_search_urls(search_urls, fetch_attempted_urls)
     ):
         pending.append("fetch_page")
     return tuple(pending)
@@ -156,8 +217,16 @@ def _required_web_action(
     required: frozenset[str],
     attempted: set[str],
     search_urls: tuple[str, ...],
+    *,
+    fetch_attempted_urls: tuple[str, ...] = (),
+    fetch_attempts: int | None = None,
+    required_reads: int = 1,
 ) -> AgentAction | None:
-    pending = _pending_web_tools(required, attempted, search_urls)
+    pending = _pending_web_tools(
+        required, attempted, search_urls,
+        fetch_attempted_urls=fetch_attempted_urls, fetch_attempts=fetch_attempts,
+        required_reads=required_reads,
+    )
     if not pending:
         return None
     query = text.strip()[:500]
@@ -167,10 +236,11 @@ def _required_web_action(
             tool="web_search",
             params={"query": query},
         )
+    next_url = _unread_search_urls(search_urls, fetch_attempted_urls)[0]
     return AgentAction(
         action="tool",
         tool="fetch_page",
-        params={"url": search_urls[0], "query": query},
+        params={"url": next_url, "query": query},
     )
 
 
@@ -269,9 +339,14 @@ def _maybe_compact(
     max_chars: int,
     runtime_facts: Mapping[str, Any] | None = None,
     context_observer: ContextObserver | None = None,
+    tool_names: frozenset[str] | None = None,
 ) -> None:
-    """Compact at most two bounded oldest-first pages."""
-    system = system_message(runtime_facts)
+    """Compact at most two bounded oldest-first pages.
+
+    ``tool_names`` must match what the decision call will send, otherwise the
+    compaction threshold would be computed against a larger prompt than real.
+    """
+    system = system_message(runtime_facts, tool_names=tool_names)
     required = build_context(
         system_message=system,
         history_groups=[],
@@ -452,6 +527,28 @@ def _maybe_compact(
                     "remaining_chars": remaining_chars,
                 },
             )
+
+
+WEB_TOOLS = frozenset({"web_search", "fetch_page"})
+REMINDER_TOOLS = frozenset({"create_reminder", "update_reminder", "cancel_reminder"})
+
+
+def _offered_tools(state: TurnState) -> frozenset[str]:
+    """Sprint 8 C1: only list tools this turn can actually use.
+
+    Reminder tools need a `/remind…` directive in the current message and
+    read_document needs an attachment; omitting the others shrinks every prompt
+    (their schemas dominate the tool block). The gateway still enforces policy
+    independently, so an unlisted tool proposal is refused exactly as before.
+    """
+    offered = set(WEB_TOOLS)
+    if state.search_limit_reached:
+        offered.discard("web_search")  # the cap already refused it; do not advertise it
+    if state.direct_effects:
+        offered |= REMINDER_TOOLS
+    if state.attachments.paths or state.document_progress or state.completed_documents:
+        offered.add("read_document")
+    return frozenset(offered)
 
 
 def _build_for_call(
@@ -796,6 +893,7 @@ class TurnState:
     budget: TurnBudget
     attempt_recorder: AttemptRecorder
     recorder: _TurnRecorder
+    personal_provider: LLMProvider | None = field(default=None, repr=False)
     task_id: int | None = None
     step_index: int = 0
     history_groups: list[MessageGroup] = field(default_factory=list)
@@ -814,6 +912,12 @@ class TurnState:
     paginated_documents: set[str] = field(default_factory=set)
     attempted_web_tools: set[str] = field(default_factory=set)
     web_search_urls: tuple[str, ...] = ()
+    required_source_reads: int = 1
+    fetch_attempted_urls: tuple[str, ...] = ()
+    fetch_attempts: int = 0
+    web_search_calls: int = 0
+    search_limit_reached: bool = False
+    search_limit_refusals: int = 0
     force_document_final: bool = False
     terminal_written: bool = False
     runtime_forced_web_tool: bool = False
@@ -993,8 +1097,18 @@ def resume_approved(
             state.attachments.reclaim_from_checkpoint(token)
             state.approval_id = record.id
             state.approval_token = record.token
+        if provider is None and configured():
+            try:
+                provider = _agent_provider(
+                    Settings().for_agent(), state.telegram_user_id, state.transport,
+                    state.is_private_chat, state.chat_id,
+                )
+            except SettingsStoreError:
+                _terminate_active_approval(state, "failed")
+                return ChatReply(_AI_REQUIRED)
         return _run_turn(
-            state, lease=lease, provider=provider or get_provider(), progress=progress
+            state, lease=lease, provider=provider or state.personal_provider or get_provider(),
+            progress=progress,
         )
     except Exception:
         if state is not None:
@@ -1023,14 +1137,51 @@ def _runtime_facts(state: TurnState, final_only_reason: str | None = None) -> di
         facts["required_web_tools"] = sorted(state.required_web_tools)
         facts["pending_web_tools"] = list(
             _pending_web_tools(
-                state.required_web_tools, state.attempted_web_tools, state.web_search_urls
+                state.required_web_tools, state.attempted_web_tools, state.web_search_urls,
+                fetch_attempted_urls=state.fetch_attempted_urls,
+                fetch_attempts=state.fetch_attempts,
+                required_reads=state.required_source_reads,
             )
         )
+        if state.required_source_reads > 1:
+            facts["required_source_reads"] = state.required_source_reads
     if state.recovery is not None:
         facts["recovery"] = state.recovery
     if final_only_reason is not None:
         facts["final_only_reason"] = final_only_reason
     return facts
+
+
+def _agent_provider(settings: Settings, telegram_user_id: int, transport: Transport,
+                    is_private_chat: bool, chat_id: int | None) -> LLMProvider:
+    if configured():
+        account = current_account()
+        if (not account or not account.active or account.disabled or transport != "telegram"
+                or account.telegram_id != telegram_user_id or telegram_user_id <= 0
+                or not is_private_chat or chat_id not in (None, telegram_user_id)):
+            raise SettingsStoreError("invalid")
+    owner_default = settings.chatgpt_scope == "owner"
+    telegram = (
+        transport == "telegram" and telegram_user_id == settings.chatgpt_owner
+        and telegram_user_id > 0 and (
+            (is_private_chat and chat_id in (None, telegram_user_id))
+            or (owner_default and not is_private_chat and chat_id is not None and chat_id < 0)
+        )
+    )
+    # Only the local --chat entrypoint owns CLI identity 0. Never infer it from text.
+    cli = owner_default and transport == "cli" and telegram_user_id == 0
+    if settings.chatgpt_account and (telegram or cli):
+        from laplace.llm.chatgpt_auth import ChatGPTStore
+        from laplace.llm.chatgpt_provider import ChatGPTProvider
+
+        if not settings.chatgpt_dir:
+            raise BudgetStop("chatgpt_auth")
+        return ChatGPTProvider(
+            ChatGPTStore(settings.chatgpt_dir), settings.chatgpt_account, settings.chatgpt_model,
+        )
+    if not settings.llm_provider:
+        raise SettingsStoreError("invalid")
+    return get_provider(settings=settings)
 
 
 def _handle_message(
@@ -1040,7 +1191,7 @@ def _handle_message(
     progress: Callable[[str], None] | None,
     *,
     lease: TurnLease,
-    provider: LLMProvider,
+    provider: LLMProvider | None,
     context_strategy: ContextStrategy,
     context_observer: ContextObserver | None,
     transport: Transport = "telegram",
@@ -1052,6 +1203,19 @@ def _handle_message(
     """Initialize one request once; resumed turns use the same state and loop."""
     load_builtin_tools()
     settings = Settings()
+    if provider is None:
+        if configured() or settings.ai_config_dir:
+            try:
+                settings = settings.for_agent()
+                provider = _agent_provider(
+                    settings, telegram_user_id, transport, is_private_chat, chat_id,
+                )
+            except SettingsStoreError:
+                if not configured():
+                    raise
+                return ChatReply(_AI_REQUIRED)
+        else:
+            provider = get_provider()
     budget = TurnBudget(settings, cancel_check=lambda: cancel_requested(telegram_user_id))
     with session_scope(timeout_seconds=budget.remaining_seconds()) as session:
         user = repo.get_or_create_user(session, telegram_user_id, username)
@@ -1078,12 +1242,21 @@ def _handle_message(
         attachments=attachment_bundle or AttachmentBundle(attachments or {}),
         direct_effects=_authorized_effects(text, transport, is_private_chat),
         required_web_tools=_required_web_tools(text),
+        required_source_reads=_required_source_reads(text),
         budget=budget,
         attempt_recorder=attempt_recorder,
         recorder=_TurnRecorder(budget),
+        personal_provider=provider if provider.name == "chatgpt" and not configured() else None,
     )
     try:
         budget.check()
+        # History is keyed by sender, not by group. Never project private turns,
+        # summaries or tool results into a public response.
+        if transport == "telegram" and not is_private_chat:
+            return _run_turn(
+                state, lease=lease, provider=provider, progress=progress,
+                context_observer=context_observer,
+            )
         if state.context_strategy == "sprint3":
             _maybe_compact(
                 provider=provider,
@@ -1096,6 +1269,7 @@ def _handle_message(
                 context_observer=context_observer,
                 max_chars=state.context_max_chars,
                 runtime_facts=_runtime_facts(state),
+                tool_names=_offered_tools(state),
             )
     except BudgetStop as stop:
         return _persist_pre_task_stop(state, stop.reason)
@@ -1196,9 +1370,17 @@ def _run_turn(
                 )
 
                 tool_budget_exhausted = state.budget.steps_used >= state.budget.max_steps
+                # A required /remind effect must stay reachable after the search cap:
+                # only go final-only when no effect is missing or the model keeps
+                # proposing searches anyway (second refusal), so the loop terminates.
+                missing_required = state.direct_effects - state.attempted_effects
+                search_limit_final = state.search_limit_reached and (
+                    not missing_required or state.search_limit_refusals >= 2
+                )
                 final_only_reason = (
                     "document_pages_completed" if finalize_document
                     else "tool_budget_exhausted" if tool_budget_exhausted
+                    else "search_limit" if search_limit_final
                     else None
                 )
 
@@ -1214,6 +1396,10 @@ def _run_turn(
                         max_chars=state.context_max_chars,
                         # A final-only decision must not see tools it cannot call.
                         include_tools=final_only_reason is None,
+                        # The two control strategies measure the unfiltered tool catalog.
+                        tool_names=(
+                            _offered_tools(state) if state.context_strategy == "sprint3" else None
+                        ),
                     )
 
                 def options_for_call(purpose: str) -> CallOptions:
@@ -1234,6 +1420,9 @@ def _run_turn(
                     state.required_web_tools,
                     state.attempted_web_tools,
                     state.web_search_urls,
+                    fetch_attempted_urls=state.fetch_attempted_urls,
+                    fetch_attempts=state.fetch_attempts,
+                    required_reads=state.required_source_reads,
                 )
                 if required_web_action is not None and (
                     action is None
@@ -1480,6 +1669,7 @@ def _run_turn(
                         event = (
                             "final_after_tool_budget"
                             if state.budget.steps_used >= state.budget.max_steps
+                            else "final_after_search_limit" if state.search_limit_reached
                             else "final"
                         )
                         task_status = "completed"
@@ -1551,6 +1741,20 @@ def _run_turn(
             if state.task_id is None:
                 raise RuntimeError("tool task was not created")
             tool_name = action.tool or ""
+            if tool_name == "web_search" and state.web_search_calls >= MAX_WEB_SEARCHES_PER_TURN:
+                # Do not spend a step: the next decision answers from existing results
+                # (or proposes the still-required reminder effect without web_search).
+                state.search_limit_reached = True
+                state.search_limit_refusals += 1
+                with session_scope(timeout_seconds=state.budget.remaining_seconds()) as session:
+                    repo.record_trace(
+                        session, task_id=state.task_id, conversation_id=state.conversation_id,
+                        step_index=step_index,
+                        payload={"event": "search_limit", "task_id": state.task_id,
+                                 "step_index": step_index,
+                                 "attempts": state.web_search_calls},
+                    )
+                continue
             notify(f"Bước {step_index + 1}: kiểm tra tool {tool_name}...")
             tool_context = ToolContext(
                 user_id=state.user_id,
@@ -1651,6 +1855,14 @@ def _run_turn(
                 state.receipts[receipt_key] = committed
             if tool_name in {"web_search", "fetch_page"}:
                 state.attempted_web_tools.add(tool_name)
+            if tool_name == "web_search":
+                state.web_search_calls += 1
+            if tool_name == "fetch_page":
+                state.fetch_attempts += 1
+                attempted_url = str(action.params.get("url", ""))
+                state.fetch_attempted_urls = tuple(
+                    dict.fromkeys((*state.fetch_attempted_urls, attempted_url, *result.sources))
+                )
             if tool_name == "web_search" and result.ok:
                 state.web_search_urls = tuple(
                     dict.fromkeys((*state.web_search_urls, *result.sources))
@@ -1898,7 +2110,7 @@ def _run_reserved_message(
             text,
             progress,
             lease=lease,
-            provider=provider or get_provider(),
+            provider=provider,
             context_strategy=context_strategy,
             context_observer=context_observer,
             transport=transport,

@@ -1,0 +1,6 @@
+id: p04-mute-digest
+group: agenda
+agenda: digest_policy
+description: Không gửi bản tin khi chủ lịch đã tắt thông báo dù có sự kiện.
+input: {text: Tắt bản tin lịch mỗi sáng.}
+expected: {digest_count: 0}

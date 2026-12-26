@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% from "_ui.html" import badge, empty, icon %}
+{% block title %}Hội thoại{% if current %} #{{ current.id }}{% endif %}{% endblock %}
+{% block head %}
+<style>
+.archive { display: grid; grid-template-columns: minmax(16rem, 31%) minmax(0, 1fr); gap: 18px; align-items: start; }
+.archive .panel-head { flex-wrap: wrap; gap: 4px 12px; }
+.archive .panel-head, .session-link { overflow-wrap: anywhere; }
+.session-link { display: grid; gap: 4px; padding: 14px 18px; border-top: 1px solid var(--line); text-decoration: none; }
+.session-link:hover, .session-link[aria-current] { background: var(--soft); color: var(--ink); }
+.session-link[aria-current] { box-shadow: inset 3px 0 var(--ink); }
+.session-link:focus-visible, .chat-scroll:focus-visible { outline-offset: -3px; }
+.session-line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.session-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .89rem; }
+.session-list, .chat-scroll { max-height: clamp(20rem, 100svh - 26rem, 45rem); overflow-y: auto; border-radius: 0 0 var(--radius) var(--radius); }
+.chat-scroll { border-top: 1px solid var(--line); }
+/* Keep chronological DOM order but open at the bottom of the newest page. */
+.chat-scroll.at-end { display: flex; flex-direction: column-reverse; }
+.chat-log { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; list-style: none; margin: 0; }
+.chat-message { max-width: min(92%, 68ch); justify-self: start; }
+.chat-user { justify-self: end; }
+.chat-author { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 5px; font-size: .86rem; }
+.chat-user .chat-author, .chat-tasks { justify-content: end; }
+.chat-text { padding: 11px 14px; border-radius: var(--radius); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-user .chat-text { background: var(--soft); border-color: transparent; }
+.chat-tasks .task-link, .archive .pagination a { min-height: 44px; font-size: .84rem; }
+.archive .pagination { justify-content: start; gap: 8px 16px; padding-block: 4px; }
+.archive .pagination a { display: inline-flex; align-items: center; }
+.archive .pagination .latest { margin-left: auto; }
+.session-jump { display: none; }
+@media (max-width: 720px) {
+  .archive { grid-template-columns: minmax(0, 1fr); }
+  #sessions { order: 1; }
+  .session-list { max-height: none; }
+  .session-jump { display: inline-flex; align-items: center; min-height: 44px; font-size: .86rem; }
+  .session-link { padding-inline: 14px; }
+  .chat-message { max-width: 97%; }
+  .chat-scroll { max-height: 58svh; }
+}
+</style>
+{% endblock %}
+{% macro identity(item) -%}
+  Telegram {{ item.telegram_user_id|mask_id if item.telegram_user_id > 9999 else '…' }}
+{%- endmacro %}
+{% macro role(item) -%}{{ 'Người dùng' if item.role == 'user' else 'Bot Laplace' }}{%- endmacro %}
+{% macro timestamp(item) -%}
+  <time class="count" datetime="{{ item.created_at.isoformat() }}Z">{{ item.created_at|fmt_dt }}</time>
+{%- endmacro %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Hội thoại</h1>
+    <p>Tin nhắn đã lưu giữa người dùng Telegram và bot. Giờ hiển thị theo UTC.</p>
+  </div>
+</header>
+{% if not current and page == 1 %}
+{{ empty('tasks', 'Chưa có hội thoại', 'Gửi tin nhắn cho bot trên Telegram rồi tải lại trang này.') }}
+{% else %}
+<div class="archive">
+  <section class="panel" id="sessions" aria-labelledby="sessions-title">
+    <div class="panel-head">
+      <h2 id="sessions-title">Phiên gần đây</h2>
+      {% if sessions %}<span class="count">{{ total }} phiên</span>{% endif %}
+    </div>
+    {% if sessions %}
+    <nav class="session-list" aria-label="Danh sách hội thoại">
+      {% for item in sessions %}
+      <a class="session-link" href="/conversations/{{ item.id }}?page={{ page }}#transcript"{% if current.id == item.id %} aria-current="page"{% endif %}>
+        <span class="session-line"><strong>{{ identity(item) }}</strong><span class="count">#{{ item.id }}</span></span>
+        <span class="session-preview">{{ role(item) }}: {{ item.content|safe_text|truncate(100, true) }}</span>
+        <span class="session-line">{{ timestamp(item) }}<span class="count">{{ item.size }} tin</span></span>
+      </a>
+      {% endfor %}
+    </nav>
+    {% if pages > 1 %}
+    <nav class="pagination" aria-label="Phân trang hội thoại">
+      <span class="count">{{ page }} / {{ pages }}</span>
+      {% if page > 1 %}<a href="/conversations?page={{ page - 1 }}#sessions">{{ icon('left') }} Mới hơn</a>{% endif %}
+      {% if page < pages %}<a href="/conversations?page={{ page + 1 }}#sessions">Cũ hơn {{ icon('right') }}</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% else %}
+    {% call empty('tasks', 'Không có hội thoại trên trang này') %}
+      <a href="/conversations" class="button button--secondary">Về trang đầu</a>
+    {% endcall %}
+    {% endif %}
+  </section>
+  {% if current %}
+  {% set url = '/conversations/' ~ current.id ~ '?page=' ~ page %}
+  <section id="transcript" class="panel" aria-labelledby="transcript-title">
+    <div class="panel-head">
+      <div>
+        <h2 id="transcript-title">Phiên #{{ current.id }} · {{ identity(current) }}</h2>
+        <span class="count">{{ current.size }} tin nhắn</span>
+      </div>
+      <a class="session-jump" href="#sessions">Chọn phiên</a>
+    </div>
+    {% if messages %}
+    {% set older = messages[0].id > current.first_id %}
+    {% set newer = messages[-1].id < current.last_id %}
+    {% if older or newer %}
+    <nav class="pagination" aria-label="Phân trang tin nhắn">
+      {% if older %}<a href="{{ url }}&amp;before={{ messages[0].id }}#transcript">{{ icon('left') }} Tin cũ hơn</a>{% endif %}
+      {% if newer %}
+      <a href="{{ url }}&amp;after={{ messages[-1].id }}#transcript">Tin mới hơn {{ icon('right') }}</a>
+      <a class="latest" href="{{ url }}#transcript">Tin mới nhất</a>
+      {% endif %}
+    </nav>
+    {% endif %}
+    <div class="chat-scroll{% if not forward %} at-end{% endif %}" tabindex="0" role="region" aria-label="Nội dung hội thoại">
+      <ol class="chat-log panel-body" role="list">
+        {% for message in messages %}
+        <li class="chat-message{% if message.role == 'user' %} chat-user{% endif %}">
+          <div class="chat-author"><strong>{{ role(message) }}</strong>{{ timestamp(message) }}</div>
+          <p class="chat-text" dir="auto">{{ message.content|safe_text }}</p>
+          {% if message.id in tasks %}
+          <div class="heading-actions chat-tasks">
+            {% for task in tasks[message.id] %}
+            <a class="task-link" href="/tasks/{{ task.id }}">Tác vụ #{{ task.id }} {{ badge(task.status) }}{{ icon('right') }}</a>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    {% else %}
+    {% call empty('tasks', 'Không có tin nhắn trên trang này') %}
+      <a href="{{ url }}#transcript" class="button button--secondary">Tin mới nhất</a>
+    {% endcall %}
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

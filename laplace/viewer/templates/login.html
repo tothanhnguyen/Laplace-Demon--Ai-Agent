@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'Đăng ký' if signup else 'Đăng nhập' }}{% endblock %}
+{% block head %}
+<style>
+.login-shell { position: relative; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 76px 16px; }
+.login-header { position: absolute; top: 16px; right: clamp(16px, 3vw, 36px); }
+.login-shell main { width: min(100%, 27rem); padding: 40px clamp(20px, 6vw, 44px) 44px; background: var(--surface); border: 1px solid var(--line); border-radius: 24px; }
+.login-wordmark { margin-bottom: 32px; text-align: center; font: 400 clamp(1.75rem, 8vw, 2.4rem)/1.15 Georgia, 'Times New Roman', serif; letter-spacing: -.045em; }
+.login-wordmark svg { display: block; margin: 0 auto 12px; }
+.login-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.login-form label { display: block; margin-bottom: 6px; font-size: .875rem; font-weight: 600; }
+.login-form input { min-height: 48px; padding-inline: 13px; }
+.login-password { position: relative; }
+.login-password input { padding-right: 4.5rem; }
+.login-password button { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 4rem; font-size: .82rem; border-radius: 6px; }
+.login-password button:hover { background: var(--soft); border-color: transparent; }
+.login-password button:focus-visible { outline-offset: -3px; }
+.login-form [type="submit"] { margin-top: 8px; min-height: 48px; font-size: .94rem; }
+.login-error { font-size: .9rem; padding: 10px 14px; background: var(--soft); border-left: 3px solid var(--ink); overflow-wrap: anywhere; }
+.login-switch { text-align: center; font-size: .9rem; margin-top: 24px; }
+.login-form small { display: block; color: var(--muted); font-size: .8rem; margin-top: 5px; }
+.login-intro { text-align: center; margin-bottom: 22px; }
+.login-intro p { font-size: .9rem; color: var(--muted); margin-top: 6px; }
+</style>
+{% endblock %}
+{% block content %}
+<h1 class="login-wordmark">
+  <svg width="62" height="44" viewBox="0 0 64 46" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 23C17 6 43 4 61 23 45 40 21 41 3 23Z"/>
+    <circle cx="32" cy="23" r="11"/>
+    <circle cx="32" cy="23" r="4.5" fill="currentColor"/>
+    <ellipse cx="32" cy="23" rx="29" ry="7.5" transform="rotate(-37 32 23)" stroke-width="1.2"/>
+    <circle cx="52" cy="6" r="2.3" fill="currentColor"/>
+  </svg>
+  Laplace’s Demon
+</h1>
+{% if signup %}
+<div class="login-intro">
+  <h2>Tạo tài khoản</h2>
+  <p>Đăng ký miễn phí. Bạn cần mã mời của quản trị viên để sử dụng trợ lý.</p>
+</div>
+{% endif %}
+<form class="login-form" method="post" action="{{ '/register' if signup else '/login' }}" aria-label="{{ 'Đăng ký' if signup else 'Đăng nhập' }}">
+  <input type="hidden" name="csrf_token" value="{{ login_csrf }}">
+  {% if not signup %}<input type="hidden" name="next" value="{{ login_next }}">{% endif %}
+  {% if login_error %}<p class="login-error" id="login-error" role="alert">{{ login_error }}</p>{% endif %}
+  <div>
+    <label for="username">Tên đăng nhập</label>
+    <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required{% if login_error %} aria-describedby="login-error"{% endif %}>
+    {% if signup %}<small>3–32 ký tự: chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch nối.</small>{% endif %}
+  </div>
+  {% if signup %}
+  <div>
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+  </div>
+  {% endif %}
+  <div>
+    <label for="password">Mật khẩu</label>
+    <div class="login-password">
+      <input id="password" name="password" type="password" autocomplete="{{ 'new-password' if signup else 'current-password' }}" {% if signup %}minlength="10"{% endif %} autocapitalize="none" spellcheck="false" required>
+      <button id="password-toggle" class="quiet-button" type="button" aria-controls="password" aria-label="Hiện mật khẩu" hidden>Hiện</button>
+    </div>
+    {% if signup %}<small>Ít nhất 10 ký tự, tối đa 72 byte.</small>{% endif %}
+  </div>
+  <button type="submit">{{ 'Tạo tài khoản' if signup else 'Đăng nhập' }}</button>
+</form>
+{% if accounts_enabled %}
+<p class="login-switch">
+  {% if signup %}Đã có tài khoản? <a href="/login">Đăng nhập</a>
+  {% else %}Chưa có tài khoản? <a href="/register">Đăng ký</a>{% endif %}
+</p>
+{% endif %}
+<script id="password-visibility">
+(() => {
+  const password = document.getElementById('password');
+  const toggle = document.getElementById('password-toggle');
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => {
+    const reveal = password.type === 'password';
+    password.type = reveal ? 'text' : 'password';
+    toggle.textContent = reveal ? 'Ẩn' : 'Hiện';
+    toggle.setAttribute('aria-label', toggle.textContent + ' mật khẩu');
+  });
+})();
+</script>
+{% endblock %}

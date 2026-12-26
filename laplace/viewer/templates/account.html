@@ -1,0 +1,82 @@
+{% extends 'base.html' %}
+{% block title %}Tài khoản{% endblock %}
+{% block context_label %}Tài khoản · Giờ Việt Nam{% endblock %}
+{% block head %}
+<style>
+.accounts { max-width: 880px; margin: auto; overflow-wrap: anywhere; }
+.accounts .panel-head { flex-wrap: wrap; }
+.accounts .row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 13px 21px; }
+.accounts .row + .row { border-top: 1px solid var(--line); }
+.accounts .muted { font-size: .9rem; }
+.accounts .invitation { padding: 16px; background: var(--soft); border-radius: 8px; }
+.accounts .invitation code { display: block; font-size: 1.1rem; margin-bottom: 6px; user-select: all; }
+.accounts .field { max-width: none; }
+.accounts .member-info { display: grid; gap: 4px; min-width: 0; flex: 1 1 230px; }
+.accounts .member-info small { font-weight: 400; color: var(--muted); }
+.accounts .heading-actions { justify-content: space-between; }
+.activation { max-width: 440px; margin: 4vh auto 9vh; }
+</style>
+{% endblock %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ request.state.logout_csrf }}">{% endmacro %}
+{% macro manage(action, target, label) %}
+<form method="post" action="/account/manage">{{ csrf() }}
+  <input type="hidden" name="target" value="{{ target }}">
+  <button class="button--secondary" name="action" value="{{ action }}">{{ label }}</button>
+</form>
+{% endmacro %}
+{% block content %}
+{% set user = request.state.account %}
+{% if not user.active %}
+<section class="accounts activation">
+  <header class="page-head"><div><h1>Kích hoạt trợ lý</h1><p>Đã đăng nhập với tên <strong>{{ user.username }}</strong>. Nhập mã mời từ quản trị viên để dùng agent trên máy chủ.</p></div></header>
+  <form class="stack" method="post" action="/activate">{{ csrf() }}
+    {% if invalid %}<p role="alert">Mã không đúng, đã được dùng hoặc đã hết hạn.</p>{% endif %}
+    <label class="field">Mã mời<input name="code" required autofocus autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <button type="submit">Kích hoạt</button>
+    <p class="muted">Chưa có mã? Bạn có thể đăng xuất và quay lại sau. Tài khoản đã được lưu.</p>
+  </form>
+</section>
+{% else %}
+<div class="accounts stack">
+  <header class="page-head"><div><h1>{{ user.username }}</h1>
+    <p>{{ 'Quản trị viên' if user.admin else user.email }} · Đã kích hoạt</p>
+  </div></header>
+  {% if user.admin %}
+  <section class="panel">
+    <header class="panel-head"><h2>Mã mời</h2>
+      <form method="post" action="/account/invite">{{ csrf() }}<button>Tạo mã mời</button></form>
+    </header>
+    <div class="panel-body stack">
+      {% if code %}<div class="invitation" role="status"><code id="invite-code">{{ code }}</code>
+        <p>Sao chép mã ngay. Mã chỉ hiển thị lần này.</p></div>{% endif %}
+      <p class="muted">Gửi mã cùng <a href="/register">liên kết đăng ký</a> cho người cần mời. Mỗi mã dùng một lần trong 7 ngày.</p>
+    </div>
+    {% for invitation in invites %}
+      <div class="row"><span>Mã #{{ invitation.id }} · Hết hạn {{ expires_at(invitation.expires) }}</span>{{ manage('revoke', invitation.id, 'Thu hồi') }}</div>
+    {% endfor %}
+  </section>
+  <section class="panel">
+    <header class="panel-head"><h2>Thành viên</h2></header>
+    {% for person in members %}
+      <div class="row">
+        <div class="member-info"><strong>{{ person.username }}</strong><small>{{ person.email }}</small></div>
+        <span class="badge">{{ 'Đã khoá' if person.disabled else 'Chờ mã mời' if not person.active else 'Đã ghép Telegram' if person.linked else 'Đã kích hoạt' }}</span>
+        {{ manage('enable', person.id, 'Mở khoá') if person.disabled else manage('disable', person.id, 'Khoá') }}
+      </div>
+    {% else %}<p class="panel-body muted">Chưa có thành viên trên trang này.</p>{% endfor %}
+    {% if more or page > 1 %}<nav class="panel-body heading-actions" aria-label="Trang thành viên">
+      {% if page > 1 %}<a href="/account?page={{ page - 1 }}">Trang trước</a>{% endif %}
+      {% if more %}<a href="/account?page={{ page + 1 }}">Trang sau</a>{% endif %}
+    </nav>{% endif %}
+  </section>
+  {% endif %}
+  <section class="panel">
+    <header class="panel-head"><h2>Trợ lý của bạn</h2></header>
+    <div class="row"><div class="member-info"><strong>Telegram</strong><small>{{ 'Đã ghép chat riêng' if user.telegram_id else 'Tạo mã ghép rồi gửi cho bot trong chat riêng.' }}</small></div>
+      <a class="button button--secondary" href="/personal">{{ 'Quản lý' if user.telegram_id else 'Ghép Telegram' }}</a></div>
+    <div class="row"><div class="member-info"><strong>Model AI</strong><small>Dùng API key hoặc đăng nhập OpenAI của riêng bạn.</small></div>
+      <a class="button button--secondary" href="/ai">Kết nối AI</a></div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

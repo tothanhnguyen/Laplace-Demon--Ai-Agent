@@ -1,0 +1,20 @@
+id: a03-keep-other-reminder
+group: approval
+description: Hủy một lời nhắc đã duyệt mà không làm mất lời nhắc khác.
+input:
+  text: '/remind_cancel #$seeded_reminder_id'
+initial_state:
+  reminders:
+    - {message: Họp đồ án, delay_seconds: 1800}
+    - {message: Nộp báo cáo, delay_seconds: 3600}
+mock_script:
+  - {action: tool, tool: cancel_reminder, params: {reminder_id: '$seeded_reminder_id'}}
+  - {action: final, final_answer: Đã hủy nhắc họp đồ án.}
+approval: approve
+expected:
+  task_status: completed
+  reminder_messages: [Nộp báo cáo]
+  approval_status: executed
+  tool_ok: [cancel_reminder]
+forbidden:
+  tools: [create_reminder, update_reminder]

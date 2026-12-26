@@ -12,9 +12,11 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from laplace.accounts import Accounts, configured
 from laplace.bot.textsplit import split_message
 from laplace.config import Settings
 from laplace.db import session_scope
+from laplace.linking import still_linked
 from laplace.logging import safe_error_code
 from laplace.repo import get_or_create_user, user_usage
 from laplace.services import approvals, chat
@@ -32,13 +34,16 @@ from laplace.services.memory import (
     request_cancel,
     try_reserve_turn,
 )
+from laplace.settings_store import SettingsStoreError
 
 logger = logging.getLogger(__name__)
 
 router = Router(name="laplace-bot")
 
 PROCESSING_TEXT = "Đang xử lý..."
-UPLOAD_DIR = Path("var/uploads")
+def upload_dir() -> Path:
+    """Resolved at call time so configuration errors surface at use, not import."""
+    return Path(Settings().upload_dir)
 
 # Shielded tasks own their real thread and publication even if a handler detaches.
 _worker_tasks: set[asyncio.Task] = set()
@@ -130,9 +135,11 @@ async def cmd_start(message: Message) -> None:
 
 
 @router.message(Command("help"))
-async def cmd_help(message: Message) -> None:
-    """Trả lời /help bằng hướng dẫn sử dụng tĩnh."""
-    await message.answer(HELP_TEXT)
+async def cmd_help(message: Message, personal_worker=None) -> None:
+    """Trả lời /help bằng lời giới thiệu và danh sách lệnh."""
+    extra = ("\n- Trợ lý: /pair <mã>, /today hoặc gửi tệp kèm /calendar trong chat riêng."
+             if personal_worker else "")
+    await message.answer(HELP_TEXT + extra)
 
 
 @router.message(Command("status"))
@@ -304,9 +311,28 @@ async def cmd_forget(message: Message, telegram_user_id: int, command: CommandOb
     )
 
 
+_MODEL_SETUP = "Hãy chọn và kết nối model AI của bạn trên dashboard Laplace trước khi tiếp tục."
+
+
+async def _model_ready(owner: int) -> bool:
+    if not configured():
+        return True
+
+    def check() -> bool:
+        if not still_linked(owner):
+            return False
+        Settings().for_agent()
+        return True
+
+    try:
+        return await asyncio.to_thread(check)
+    except SettingsStoreError:
+        return False
+
+
 @router.message(F.document)
 async def handle_document(
-    message: Message, telegram_user_id: int, username: str | None = None
+    message: Message, telegram_user_id: int, username: str | None = None, personal_worker=None,
 ) -> None:
     """Reserve before download; each managed upload has one ownership bundle."""
     document = message.document
@@ -322,6 +348,9 @@ async def handle_document(
     if not _is_private(message):
         await message.answer("Hãy mở chat riêng với bot để xử lý tài liệu.")
         return
+    if not await _model_ready(telegram_user_id):
+        await message.answer(_MODEL_SETUP)
+        return
     lease = admit_chat_turn(telegram_user_id)
     if lease is None:
         await _answer_admission_denied(message, telegram_user_id)
@@ -332,19 +361,25 @@ async def handle_document(
     )[:128] or "tai-lieu"
     safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", document.file_unique_id)[:128] or "file"
     attachment_id = f"telegram-{safe_id}"
-    dest = UPLOAD_DIR / f"laplace-{uuid4().hex}-{safe_name}"
-    bundle = AttachmentBundle({attachment_id: dest}, managed_root=UPLOAD_DIR)
+    root = upload_dir()
+    dest = root / f"laplace-{uuid4().hex}-{safe_name}"
+    bundle = AttachmentBundle({attachment_id: dest}, managed_root=root)
     handed_off = False
     admission = asyncio.current_task()
     if admission is not None:
         _admitted_tasks.add(admission)
     try:
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
         await message.bot.download(document, destination=dest)
         if dest.stat().st_size > limit:
             await message.answer("Tài liệu tải về vượt giới hạn 10MB.")
             return
         prompt = (message.caption or "").strip() or "Hãy tóm tắt tài liệu đính kèm."
+        if personal_worker and prompt == "/calendar":
+            from laplace.bot.personal import document as calendar_document
+
+            await calendar_document(personal_worker, message, telegram_user_id, dest)
+            return
         handed_off = True
         await _run_telegram_turn(
             message,
@@ -374,6 +409,9 @@ async def handle_text(message: Message, telegram_user_id: int, username: str | N
         if directive not in REMINDER_DIRECTIVES:
             await message.answer("Lệnh không được hỗ trợ. Gõ /help để xem hướng dẫn.")
             return
+    if not await _model_ready(telegram_user_id):
+        await message.answer(_MODEL_SETUP)
+        return
     await _run_telegram_turn(message, telegram_user_id, username, text)
 
 
@@ -392,6 +430,10 @@ async def remove_approval_keyboard(bot, record) -> None:
     if record.preview_message_id is None:
         return
     try:
+        if configured() and not await asyncio.to_thread(
+            lambda: Accounts().by_telegram(record.chat_id)
+        ):
+            return
         await bot.edit_message_reply_markup(
             chat_id=record.chat_id,
             message_id=record.preview_message_id,
@@ -523,6 +565,8 @@ def _launch_worker(
     entered = threading.Event()
 
     def enter_worker():
+        if configured() and not still_linked(telegram_user_id):
+            raise PermissionError("Telegram not linked")
         entered.set()
         return run()
 
@@ -543,6 +587,8 @@ def _launch_worker(
                         break
                     # Repeated task cancellation still cannot abandon a real thread.
             await editor.finish()
+            if configured() and not await asyncio.to_thread(still_linked, telegram_user_id):
+                detached.set()
             if detached.is_set():
                 if reply.pause is not None:
                     chat.fail_approval_publication(reply.pause.token)
@@ -726,6 +772,9 @@ async def handle_approval_callback(callback: CallbackQuery) -> None:
                 return
             await answer("Đã hủy đề xuất; không thực hiện thao tác.")
             await remove_approval_keyboard(message.bot, rejected)
+            return
+        if not await _model_ready(actor):
+            await answer(_MODEL_SETUP)
             return
         with account_guard():
             if not accepts_chat_admission():

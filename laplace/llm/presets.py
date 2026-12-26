@@ -76,19 +76,6 @@ PRESETS: dict[str, ProviderPreset] = {
             },
         ),
         ProviderPreset(
-            name="bai",
-            label="B.AI",
-            base_url="https://api.b.ai/v1",
-            default_model="gpt-5.2",
-            key_url="https://chat.b.ai/chat",
-            output_cap_parameter="max_completion_tokens",
-            pricing={
-                # B.AI standard pricing, USD/1M tokens.
-                # docs.b.ai/llmservice/pricing-and-usage/, tra cứu 2026-09-16.
-                "gpt-5.2": (1.75, 14.00),
-            },
-        ),
-        ProviderPreset(
             name="router9",
             label="9Router (local)",
             base_url="http://127.0.0.1:20128/v1",
@@ -104,17 +91,6 @@ PRESETS: dict[str, ProviderPreset] = {
                 "gpt-5.6-luna": (0.0, 0.0),
                 "cx/gpt-5.5": (0.0, 0.0),
                 "gpt-5.5": (0.0, 0.0),
-            },
-        ),
-        ProviderPreset(
-            name="groq",
-            label="Groq",
-            base_url="https://api.groq.com/openai/v1",
-            default_model="llama-3.3-70b-versatile",
-            key_url="https://console.groq.com/keys",
-            pricing={
-                "llama-3.3-70b-versatile": (0.59, 0.79),
-                "llama-3.1-8b-instant": (0.05, 0.08),
             },
         ),
     ]

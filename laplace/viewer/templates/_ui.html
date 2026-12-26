@@ -1,0 +1,51 @@
+{% macro icon(name) -%}
+<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{% if name == 'tasks' %}<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h1m3 0h4m-8 4h1m3 0h4"/>
+{% elif name == 'evals' %}<path d="M9 5h6m-7 0H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2m-7 8 2 2 4-4"/><rect x="8" y="3" width="8" height="4" rx="1"/>
+{% elif name == 'filter' %}<path d="M4 6h16M7 12h10m-7 6h4"/>
+{% elif name == 'download' %}<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>
+{% elif name == 'left' %}<path d="m14 6-6 6 6 6"/>
+{% elif name == 'right' %}<path d="m10 6 6 6-6 6"/>
+{% endif %}
+</svg>
+{%- endmacro %}
+
+{% set states = {
+  'pending': ('Chờ xử lý', 'neutral'), 'running': ('Đang chạy', 'info'),
+  'awaiting_approval': ('Chờ xác nhận', 'warn'), 'completed': ('Hoàn thành', 'good'),
+  'failed': ('Thất bại', 'danger'), 'cancelled': ('Đã hủy', 'neutral'),
+  'interrupted': ('Gián đoạn', 'warn'), 'verified': ('Đã kiểm chứng', 'good'),
+  'partial': ('Kiểm chứng một phần', 'warn'), 'unverified': ('Chưa kiểm chứng', 'neutral'),
+  'not_applicable': ('Không áp dụng', 'neutral'), 'pass': ('Đạt', 'good'),
+  'fail': ('Không đạt', 'danger'), 'mock': ('Mô phỏng', 'neutral'), 'real': ('Mô hình thật', 'info')
+} %}
+{% macro label(value) -%}{{ states.get(value, (value or '—', 'neutral'))[0]|safe_text }}{%- endmacro %}
+{% macro badge(value) -%}
+<span class="badge badge--{{ states.get(value, ('', 'neutral'))[1] }}">{{ label(value) }}</span>
+{%- endmacro %}
+
+{% macro nav_link(path, name, current) -%}
+<a href="{{ path }}"{% if current == path %} aria-current="page"{% elif current.startswith(path ~ '/') %} aria-current="location"{% endif %}>{{ name }}</a>
+{%- endmacro %}
+
+{% macro empty(glyph, title, description='') -%}
+<div class="empty-state">
+  <span class="empty-icon">{{ icon(glyph) }}</span>
+  <p class="empty-title">{{ title }}</p>
+  {% if description %}<p class="muted">{{ description }}</p>{% endif %}
+  {% if caller is defined %}{{ caller() }}{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro dates(date_from, date_to) -%}
+<label class="field">Từ ngày <input type="date" name="from" value="{{ date_from }}"></label>
+<label class="field">Đến ngày <input type="date" name="to" value="{{ date_to }}"></label>
+{%- endmacro %}
+
+{% macro metric(title, value, note='') -%}
+<div class="metric"><dt>{{ title }}</dt><dd>{{ value }}</dd>{% if note %}<dd class="metric-note">{{ note }}</dd>{% endif %}</div>
+{%- endmacro %}
+
+{% macro back(path, text) -%}
+<a class="back-link" href="{{ path }}">{{ icon('left') }}{{ text }}</a>
+{%- endmacro %}

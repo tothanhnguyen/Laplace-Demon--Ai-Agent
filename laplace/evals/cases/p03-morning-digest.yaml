@@ -1,0 +1,6 @@
+id: p03-morning-digest
+group: agenda
+agenda: digest
+description: Bản tin lịch lúc 7 giờ sáng theo giờ Việt Nam, gửi đúng người và chỉ một lần.
+input: {text: Bật bản tin lịch mỗi sáng.}
+expected: {digest_count: 1}

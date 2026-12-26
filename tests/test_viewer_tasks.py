@@ -1,7 +1,5 @@
 """Observation pages: task list, detail timeline, 404, redaction, filters, loopback binding."""
 
-import inspect
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,7 +9,6 @@ from laplace.evals.cases import EvalCase
 from laplace.evals.runner import run_suite
 from laplace.models import LLMCall
 from laplace.services import approvals, chat, memory
-from laplace.viewer import __main__ as viewer_main
 from laplace.viewer import common
 from laplace.viewer.app import create_app
 
@@ -57,11 +54,11 @@ def test_list_and_detail_render_timeline_tools_and_verification(client) -> None:
     home = client.get("/", follow_redirects=False)
     assert home.status_code == 307 and home.headers["location"] == "/tasks"
     page = client.get("/tasks")
-    assert page.status_code == 200 and "Tác vụ (1)" in page.text and "/tasks/1" in page.text
+    assert page.status_code == 200 and "1 tác vụ" in page.text and "/tasks/1" in page.text
     detail = client.get("/tasks/1")
     assert detail.status_code == 200
-    for fragment in ("web_search", "Dòng thời gian", "Lời gọi công cụ (1)", "Kiểm chứng",
-                     "Lời gọi mô hình (2)", "final"):
+    for fragment in ("web_search", "Dòng thời gian", "Lời gọi công cụ", "Kiểm chứng",
+                     "Lời gọi mô hình", "final"):
         assert fragment in detail.text, fragment
 
 
@@ -87,11 +84,3 @@ def test_viewer_never_mutates_the_database_and_hides_openapi(client) -> None:
     with pytest.raises(FileNotFoundError):
         create_app("sqlite:////nonexistent/dir/laplace.db")
 
-
-def test_viewer_binds_loopback_only(monkeypatch) -> None:
-    captured = {}
-    monkeypatch.setattr(viewer_main.uvicorn, "run", lambda app, **kw: captured.update(kw))
-    monkeypatch.setattr(viewer_main, "create_app", lambda url: object())
-    viewer_main.serve(port=9999)
-    assert captured["host"] == "127.0.0.1" and captured["port"] == 9999
-    assert "host" not in inspect.signature(viewer_main.serve).parameters

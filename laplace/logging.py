@@ -15,15 +15,18 @@ from typing import Any
 from urllib.parse import unquote
 
 SAFE_STOP_REASONS = frozenset({
-    "final", "final_after_tool_budget", "final_after_context_recovery", "schema_failure",
+    "final", "final_after_tool_budget", "final_after_search_limit",
+    "final_after_context_recovery", "schema_failure",
     "context_overflow", "execution_error", "effect_incomplete", "cancelled", "step_limit",
     "time_limit", "cost_limit", "budget_unavailable", "repeated_error", "awaiting_approval",
+    "provider_error", "provider_rate_limit", "chatgpt_auth", "chatgpt_limit", "output_limit",
     "approval_invalid", "approval_invalidated", "approval_failed", "approval_cancelled",
     "required_context_too_large", "param_error", "permission_required", "service_error",
     "restart_interrupted",
 })
 SAFE_EVENTS = SAFE_STOP_REASONS | {
     "tool_call", "compaction_backlog", "unknown_event", "verification", "restart_notice",
+    "search_limit",
 }
 SAFE_STATUSES = frozenset({
     "pending", "running", "awaiting_approval", "approved", "rejected", "expired", "executing",

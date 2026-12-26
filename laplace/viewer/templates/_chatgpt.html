@@ -1,0 +1,148 @@
+{% macro form(action, account=none) -%}
+<form class="stack"{% if action == 'apply' %} id="plan-apply"{% elif action == 'start' %} target="_blank" rel="noopener"{% endif %} method="post" action="/ai/openai/{{ action }}" autocomplete="off">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+  {% if action not in ('start', 'rename', 'paste') %}<input type="hidden" name="revision" value="{{ snapshot.revision }}">{% endif %}
+  {% if account is not none %}<input type="hidden" name="account" value="{{ account }}">{% endif %}
+  {{ caller() }}
+</form>
+{%- endmacro %}
+{% set current = plan.current %}
+{% set enabled = current and current.id == snapshot.chatgpt_account %}
+{% macro glyph(path) -%}
+<svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ path }}"/></svg>
+{%- endmacro %}
+<div class="panel-body stack ai-plan">
+  {% if plan.welcome %}
+    <dialog id="welcome" aria-labelledby="welcome-title">
+      <div class="stack">
+        <strong id="welcome-title">Đã kết nối gói ChatGPT</strong>
+        <p>Sau khi áp dụng, yêu cầu của bạn sẽ dùng hạn mức hoặc tín dụng trong gói ChatGPT.</p>
+        <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Quản lý hạn mức</a>
+        <form method="dialog"><button>Đã hiểu</button></form>
+      </div>
+    </dialog>
+    <script>document.getElementById('welcome').showModal()</script>
+  {% endif %}
+  {% if plan.notice %}<p class="ai-note" role="status">{{ plan.notice }}</p>{% endif %}
+  {% if plan.error %}<p class="ai-note" role="alert">{{ plan.error }}</p>{% endif %}
+  {% if plan.accounts|length > 1 %}
+    <nav class="ai-footer" aria-label="Tài khoản ChatGPT">
+      {% for a in plan.accounts %}
+        <a href="/ai?provider=openai&amp;account={{ a.id }}#configure"{% if current.id == a.id %} aria-current="page"{% endif %}>{{ a.label }}{% if a.id == snapshot.chatgpt_account %} · Đang dùng{% elif not a.connected %} · Đã ngắt{% endif %}</a>
+      {% endfor %}
+    </nav>
+  {% endif %}
+  {% if current and current.connected %}
+    <div class="plan-head">
+      <div class="plan-id">
+        <span class="plan-logo">{{ glyph('M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10') }}</span>
+        <div><strong>{{ current.label }}</strong>
+          <small>{% if enabled %}{{ 'Mặc định của bạn' if personal_default else 'Chỉ chat riêng' }} · {{ snapshot.chatgpt_model }}{% else %}Đã kết nối · Chưa bật{% endif %}</small>
+        </div>
+      </div>
+      <div class="plan-tools">
+        <a href="/ai?provider=openai&amp;account={{ current.id }}#configure" title="Làm mới" aria-label="Làm mới tài khoản và số liệu">{{ glyph('M20 5v6h-6M20 11a8 8 0 1 0-2 7') }}</a>
+        <button type="button" onclick="document.getElementById('rename').showModal()" title="Đổi tên" aria-label="Đổi tên tài khoản">{{ glyph('m16 4 4 4M3 21l5-1L21 7a3 3 0 0 0-4-4L4 16z') }}</button>
+        <button type="button" onclick="document.getElementById('disconnect').showModal()" title="Ngắt kết nối" aria-label="Ngắt kết nối">{{ glyph('M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7') }}</button>
+        {% if enabled %}
+          {% call form('disable') %}<button role="switch" aria-checked="true" aria-label="Tắt ChatGPT, giữ phiên đăng nhập" title="Tắt ChatGPT, giữ phiên đăng nhập"><span class="plan-toggle"></span></button>{% endcall %}
+        {% elif plan.models and plan.users %}
+          <button form="plan-apply" role="switch" aria-checked="false" aria-label="Bật ChatGPT cho chat riêng" title="Bật ChatGPT cho chat riêng"><span class="plan-toggle"></span></button>
+        {% endif %}
+      </div>
+    </div>
+    <dialog id="rename" aria-label="Đổi tên tài khoản">
+      {% call form('rename', current.id) %}
+        <label class="field">Tên tài khoản<input autofocus required maxlength="48" name="label" value="{{ current.label }}"></label>
+        <div class="plan-actions"><button type="button" class="button--secondary" onclick="this.closest('dialog').close()">Hủy</button><button>Lưu tên</button></div>
+      {% endcall %}
+    </dialog>
+    <dialog id="disconnect" aria-label="Ngắt kết nối">
+      {% call form('logout', current.id) %}
+        <strong>Ngắt kết nối {{ current.label }}?</strong>
+        <p>Phiên trên VM sẽ bị xóa. Để dùng lại, bạn phải đăng nhập qua OAuth.</p>
+        <div class="plan-actions"><button type="button" class="button--secondary" onclick="this.closest('dialog').close()">Hủy</button><button>Ngắt kết nối</button></div>
+      {% endcall %}
+    </dialog>
+    <div class="plan-usage">
+      <div class="ai-footer"><strong>Sử dụng tại Laplace</strong><a class="plan-sub" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Hạn mức trên ChatGPT ↗</a></div>
+      {% for r in plan.activity %}
+        <div class="plan-range num">
+          <strong>{{ r.label }}</strong>
+          {% if r.left is defined %}
+            <progress value="{{ r.left }}" max="100" aria-label="Hạn mức còn lại {{ r.label }}"></progress>
+            <strong>Còn {{ r.left }}%</strong>
+            <small>Đặt lại {{ r.reset|fmt_dt }} UTC · {{ number(r.tokens) }} token · {{ r.calls }} lượt</small>
+          {% else %}
+            <div class="plan-track" aria-hidden="true">{% if r.tokens %}<i style="flex:{{ r.inputs }}"></i><b style="flex:{{ r.outputs }}"></b>{% endif %}</div>
+            <strong>{{ number(r.tokens) }} token</strong>
+            <small>{{ number(r.inputs) }} vào · {{ number(r.outputs) }} ra · {{ r.calls }} lượt{% if r.unknown %} · {{ r.unknown }} lượt chưa rõ số token{% endif %}</small>
+          {% endif %}
+        </div>
+      {% endfor %}
+      {% if plan.activity|selectattr('left', 'undefined')|list %}<small>Thanh vào / ra thể hiện cơ cấu token, không phải % hạn mức còn lại.</small>{% endif %}
+    </div>
+    {% if plan.models and plan.users %}
+      {% call form('apply', current.id) %}
+        <div class="two-up">
+          <label class="field">Model · {{ current.label }}
+            <select required name="model">
+              {% for slug, label in plan.models.items() %}<option value="{{ slug }}"{% if slug == snapshot.chatgpt_model and current.id == snapshot.chatgpt_account %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field">Telegram của bạn
+            <select required name="user">
+              {% if not multi %}<option value="">Chọn tài khoản</option>{% endif %}
+              {% for user in plan.users %}<option value="{{ user.id }}"{% if multi or user.telegram_user_id == snapshot.chatgpt_owner %} selected{% endif %}>{{ ('@' + user.username)|safe_text if user.username else 'Telegram' }} · …{{ (user.telegram_user_id|string)[-4:] }}</option>{% endfor %}
+            </select>
+          </label>
+        </div>
+        {% if multi %}<small>ChatGPT sẽ thay API key khi bạn nhắn riêng cho bot từ tài khoản Telegram đã liên kết.</small>
+        {% else %}<small>Mặc định của bạn áp dụng cho chat riêng, tin nhắn bạn gửi trong nhóm Telegram và CLI trên VM. Người khác dùng model chung.</small>{% endif %}
+        <div class="plan-actions">
+          {% if multi %}<button>Áp dụng cho Telegram</button>{% else %}
+          <button class="button--secondary">Chỉ dùng cho chat riêng</button>
+          <button formaction="/ai/openai/default">Đặt làm mặc định cho tôi</button>{% endif %}
+        </div>
+      {% endcall %}
+    {% elif not plan.error %}
+      {% if multi and plan.models %}<p><a href="/personal">Liên kết Telegram</a> để chọn model ChatGPT cho bot.</p>
+      {% else %}<p>{{ 'Nhắn riêng cho bot Telegram rồi tải lại trang để chọn tài khoản.' if plan.models else 'Gói này chưa có model khả dụng.' }}</p>{% endif %}
+    {% endif %}
+  {% endif %}
+  {% if not current or not current.connected or plan.error %}
+    <div><strong>Dùng gói ChatGPT cho agent</strong>
+    <p>Không cần API key. Yêu cầu của bạn sẽ dùng hạn mức hoặc tín dụng ChatGPT.</p></div>
+    {% if enabled and not current.connected %}{% call form('disable') %}<button>{{ 'Tắt ChatGPT' if multi else 'Dùng lại model chung' }}</button>{% endcall %}{% endif %}
+  {% endif %}
+  <details{% if not current or not current.connected or plan.error or (plan.notice and not plan.welcome) %} open{% endif %}>
+    <summary>{{ 'Thêm hoặc kết nối lại tài khoản' if current and current.connected else 'Kết nối bằng trình duyệt' }}</summary>
+    <div class="stack">
+      <strong>1. Đăng nhập trong tab mới</strong>
+      <div class="plan-actions">
+        {% if current %}
+          {% call form('start', current.id) %}<button class="button--secondary">Đăng nhập lại {{ current.label }}</button>{% endcall %}
+        {% endif %}
+        {% call form('start', '') %}<button>{{ 'Thêm tài khoản ChatGPT' if current else 'Tiếp tục với ChatGPT' }}</button>{% endcall %}
+      </div>
+      {% call form('paste') %}
+        <label class="field" for="callback-url">2. Dán URL trả về</label>
+        <p id="callback-help">Sau khi cấp quyền, tab mới có thể báo không truy cập được <strong>127.0.0.1</strong>. Sao chép toàn bộ địa chỉ trên thanh trình duyệt rồi dán vào đây trong 10 phút.</p>
+        <input id="callback-url" name="callback" type="password" required autocomplete="one-time-code"
+          autocapitalize="none" spellcheck="false" aria-describedby="callback-help callback-warning"
+          placeholder="http://127.0.0.1:18453/auth/callback?…">
+        <small id="callback-warning">Chỉ dán URL từ lần đăng nhập của chính bạn. Không chia sẻ URL này với bất kỳ ai.</small>
+        <div class="plan-actions"><button type="submit">Hoàn tất kết nối</button></div>
+      {% endcall %}
+      <details class="plan-sub">
+        <summary>Tùy chọn: tự động nhận kết quả bằng Terminal</summary>
+        <p><a href="/ai/openai/helper" download>Tải tệp nhận đăng nhập</a> và chạy lệnh sau trên máy đang mở trình duyệt trước bước 1. Khi kết nối thành công ở tab mới, không cần dán URL.</p>
+        <code>python3 ~/Downloads/openai_callback.py {{ origin }}</code>
+        <p>Trình nhận tự dừng sau một lần đăng nhập hoặc 15 phút.</p>
+      </details>
+    </div>
+    <script>
+      window.addEventListener('pageshow', () => { document.getElementById('callback-url').value = ''; });
+    </script>
+  </details>
+</div>
