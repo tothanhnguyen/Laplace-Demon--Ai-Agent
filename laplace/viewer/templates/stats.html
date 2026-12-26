@@ -1,27 +1,75 @@
 {% extends "base.html" %}{% block title %}Thống kê{% endblock %}
+{% from "_ui.html" import badge, dates, icon, metric %}
 {% block content %}
-<h1>Thống kê tổng hợp</h1>
-<form class="filter" method="get" action="/stats">
-<label>Từ ngày (UTC)<input type="date" name="from" value="{{ date_from }}"></label>
-<label>Đến ngày (UTC)<input type="date" name="to" value="{{ date_to }}"></label>
-<button type="submit">Lọc</button>
-<a href="/stats.csv?from={{ date_from }}&to={{ date_to }}">Xuất CSV theo ngày</a>
+<header class="page-head">
+  <div>
+    <h1>Thống kê</h1>
+    <p>Xem tỷ lệ hoàn thành, hoạt động công cụ và mức sử dụng mô hình theo khoảng ngày (UTC).</p>
+  </div>
+  <a class="button button--secondary" href="/stats.csv?{{ {'from': date_from, 'to': date_to}|urlencode }}">{{ icon('download') }} Xuất CSV</a>
+</header>
+<form class="filter panel" method="get" action="/stats" aria-label="Lọc thống kê">
+  {{ dates(date_from, date_to) }}
+  <div class="filter-actions">
+    <button type="submit">{{ icon('filter') }} Áp dụng</button>
+    {% if date_from or date_to %}<a class="button button--secondary" href="/stats">Xóa bộ lọc</a>{% endif %}
+  </div>
 </form>
-<table><tbody>
-<tr><th>Tổng tác vụ</th><td>{{ total }}</td><th>Hoàn thành</th><td>{{ completed }} ({{ '%.0f'|format(completion_rate * 100) }}%)</td></tr>
-<tr><th>Số bước trung bình</th><td>{{ '%.2f'|format(avg_steps) }}</td><th>Lời gọi mô hình</th><td>{{ llm.calls }}</td></tr>
-<tr><th>Token vào / ra</th><td>{{ llm.prompt_tokens }} / {{ llm.completion_tokens }}</td><th>Chi phí (USD, đã biết / tính ngân sách)</th><td>{{ '%.6f'|format(llm.cost_usd) }} / {{ '%.6f'|format(llm.budget_charge_usd) }}</td></tr>
-</tbody></table>
-<h2>Theo trạng thái</h2>
-<table><thead><tr><th>Trạng thái</th><th>Số tác vụ</th></tr></thead><tbody>
-{% for s, n in by_status %}<tr><td>{{ s }}</td><td>{{ n }}</td></tr>{% else %}<tr><td colspan="2" class="muted">Chưa có dữ liệu.</td></tr>{% endfor %}</tbody></table>
-<h2>Theo trạng thái kiểm chứng</h2>
-<table><thead><tr><th>Kiểm chứng</th><th>Số tác vụ</th></tr></thead><tbody>
-{% for s, n in by_verification %}<tr><td>{{ s }}</td><td>{{ n }}</td></tr>{% endfor %}</tbody></table>
-<h2>Công cụ</h2>
-<table><thead><tr><th>Công cụ</th><th>Lời gọi</th><th>Lỗi</th><th>Độ trễ TB (ms)</th></tr></thead><tbody>
-{% for name, calls, failed, latency in tools %}<tr><td>{{ name }}</td><td>{{ calls }}</td><td class="{{ 'bad' if failed else '' }}">{{ failed }}</td><td>{{ '%.0f'|format(latency) }}</td></tr>{% else %}<tr><td colspan="4" class="muted">Chưa gọi công cụ.</td></tr>{% endfor %}</tbody></table>
-<h2>Theo ngày (UTC)</h2>
-<table><thead><tr><th>Ngày</th><th>Tác vụ</th><th>Hoàn thành</th><th>Chi phí USD</th></tr></thead><tbody>
-{% for day, n, c, cost in by_day %}<tr><td>{{ day }}</td><td>{{ n }}</td><td>{{ c }}</td><td>{{ '%.6f'|format(cost) }}</td></tr>{% endfor %}</tbody></table>
+<div class="stack">
+  <section class="panel" aria-labelledby="overview">
+    <div class="panel-head"><h2 id="overview">Tổng quan</h2></div>
+    <dl class="metrics">
+      {{ metric('Tổng tác vụ', total) }}
+      {{ metric('Hoàn thành', ('%.0f'|format(completion_rate * 100)) ~ '%', completed ~ ' trên ' ~ total ~ ' tác vụ') }}
+      {{ metric('Số bước trung bình', '%.2f'|format(avg_steps)) }}
+      {{ metric('Lời gọi mô hình', llm.calls, 'Bao gồm lượt không tạo tác vụ') }}
+    </dl>
+  </section>
+  <section class="panel" aria-labelledby="usage">
+    <div class="panel-head"><h2 id="usage">Mức sử dụng mô hình</h2></div>
+    <dl class="metrics">
+      {{ metric('Token đầu vào', llm.prompt_tokens) }}
+      {{ metric('Token đầu ra', llm.completion_tokens) }}
+      {{ metric('Chi phí đã biết (USD)', '%.6f'|format(llm.cost_usd)) }}
+      {{ metric('Tính vào ngân sách (USD)', '%.6f'|format(llm.budget_charge_usd)) }}
+    </dl>
+  </section>
+  <div class="two-up">
+    {% for title, rows in [('Theo trạng thái', by_status), ('Theo kiểm chứng', by_verification)] %}
+    <section class="panel" aria-labelledby="breakdown-{{ loop.index }}">
+      <div class="panel-head"><h2 id="breakdown-{{ loop.index }}">{{ title }}</h2></div>
+      {% if rows %}
+      <div class="scroll-table">
+        <table aria-labelledby="breakdown-{{ loop.index }}">
+          <thead><tr><th scope="col">Trạng thái</th><th class="num" scope="col">Tác vụ</th></tr></thead>
+          <tbody>{% for s, n in rows %}<tr><td>{{ badge(s) }}</td><td class="num">{{ n }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+      {% else %}<p class="panel-body muted">Chưa có dữ liệu.</p>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  <section class="panel" aria-labelledby="tools">
+    <div class="panel-head"><h2 id="tools">Công cụ</h2></div>
+    {% if tools %}
+    <div class="scroll-table" tabindex="0" role="region" aria-labelledby="tools">
+      <table aria-labelledby="tools">
+        <thead><tr><th scope="col">Công cụ</th><th class="num" scope="col">Lời gọi</th><th class="num" scope="col">Lỗi</th><th class="num" scope="col">TB (ms)</th></tr></thead>
+        <tbody>{% for name, calls, failed, latency in tools %}<tr><td class="mono">{{ name|safe_text }}</td><td class="num">{{ calls }}</td><td class="num{% if failed %} bad{% endif %}">{{ failed }}</td><td class="num">{{ '%.0f'|format(latency) }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% else %}<p class="panel-body muted">Chưa gọi công cụ trong khoảng đã chọn.</p>{% endif %}
+  </section>
+  <section class="panel" aria-labelledby="daily">
+    <div class="panel-head"><h2 id="daily">Theo ngày (UTC)</h2></div>
+    {% if by_day %}
+    <div class="scroll-table" tabindex="0" role="region" aria-labelledby="daily">
+      <table aria-labelledby="daily">
+        <thead><tr><th scope="col">Ngày</th><th class="num" scope="col">Tác vụ</th><th class="num" scope="col">Hoàn thành</th><th class="num" scope="col">Chi phí (USD)</th></tr></thead>
+        <tbody>{% for day, n, c, cost in by_day %}<tr><td class="num"><time datetime="{{ day }}">{{ day }}</time></td><td class="num">{{ n }}</td><td class="num">{{ c }}</td><td class="num">{{ '%.6f'|format(cost) }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% else %}<p class="panel-body muted">Chưa có dữ liệu theo ngày.</p>{% endif %}
+  </section>
+</div>
 {% endblock %}

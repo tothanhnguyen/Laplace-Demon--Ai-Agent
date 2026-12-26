@@ -33,6 +33,13 @@ _STOP_TEXTS: dict[str, str] = {
         "không bắt đầu thêm yêu cầu hoặc thao tác."
     ),
     "budget_unavailable": "Không thể xác định an toàn ngân sách của yêu cầu; lượt này dừng.",
+    "provider_error": (
+        "Không nhận được phản hồi hợp lệ từ dịch vụ AI. Hãy thử lại sau hoặc kiểm tra kết nối AI."
+    ),
+    "provider_rate_limit": "Dịch vụ AI đang giới hạn lượt gọi. Hãy chờ rồi thử lại.",
+    "chatgpt_auth": "Hãy đăng nhập lại ChatGPT trong Kết nối AI → OpenAI.",
+    "chatgpt_limit": "Đã tới hạn mức ChatGPT. Kiểm tra tại https://chatgpt.com/settings/usage",
+    "output_limit": "Phản hồi vượt giới hạn token của bot. Hãy yêu cầu câu trả lời ngắn hơn.",
     "repeated_error": "Một lỗi công cụ lặp lại quá số lần cho phép; lượt này dừng.",
     "cancelled": "Lượt xử lý đã được hủy.",
     "param_error": (
@@ -58,6 +65,11 @@ EVENT_LABELS: dict[str, str] = {
     "time_limit": "hết thời gian xử lý",
     "cost_limit": "chạm ngân sách chi phí",
     "budget_unavailable": "không xác định được ngân sách",
+    "provider_error": "lỗi kết nối hoặc phản hồi từ dịch vụ AI",
+    "provider_rate_limit": "nhà cung cấp giới hạn lượt gọi",
+    "chatgpt_auth": "cần đăng nhập lại ChatGPT trong Kết nối AI → OpenAI",
+    "chatgpt_limit": "đã tới hạn mức ChatGPT: https://chatgpt.com/settings/usage",
+    "output_limit": "phản hồi vượt giới hạn token của bot",
     "repeated_error": "lỗi công cụ lặp lại",
     "cancelled": "người dùng hủy",
     "schema_failure": "mô hình trả dữ liệu không hợp lệ",

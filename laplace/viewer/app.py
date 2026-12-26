@@ -1,18 +1,25 @@
-"""FastAPI application factory for the localhost observation pages (read-only)."""
+"""Observation pages, with opt-in dashboard login and local configuration forms."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 
 from laplace.db import bind_engine, get_engine, session_scope
-from laplace.viewer import queries
+from laplace.viewer import ai, conversations, login, queries
 from laplace.viewer.common import build_templates, parse_date
 
+if TYPE_CHECKING:
+    from laplace.settings_store import SettingsStore
 
-def create_app(database_url: str | None = None) -> FastAPI:
+
+def create_app(
+    database_url: str | None = None, *, enable_settings: bool = False,
+    settings_store: SettingsStore | None = None,
+) -> FastAPI:
     """Bind the process to ``database_url`` (default: configured) and build the app.
 
     The viewer never migrates or mutates: ``init_db`` would interrupt reserved LLM
@@ -28,6 +35,16 @@ def create_app(database_url: str | None = None) -> FastAPI:
         title="Laplace's Demon — quan sát", docs_url=None, redoc_url=None, openapi_url=None
     )
     templates = build_templates()
+    templates.env.globals["settings_enabled"] = enable_settings
+    ai.register(app, templates)
+    from laplace.viewer import personal
+
+    personal.register(app, templates)
+    if enable_settings:
+        from laplace.settings_store import SettingsStore
+        from laplace.viewer.settings_routes import register
+
+        register(app, templates, settings_store if settings_store is not None else SettingsStore())
 
     @app.get("/")
     def home() -> RedirectResponse:
@@ -58,5 +75,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     from laplace.viewer.stats_routes import register as register_stats
 
+    conversations.register(app, templates)
     register_stats(app, templates)
+    # Register last so even optional routes and middleware sit behind this boundary.
+    login.register(app, templates)
     return app

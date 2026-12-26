@@ -16,6 +16,8 @@ COPY experiments/context_eval_tasks.py ./experiments/
 RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -e ".[dev]"
 
 FROM python:3.12-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 1000 --create-home laplace && mkdir -p /data/uploads && chown -R laplace /data
 WORKDIR /app
 COPY --from=build /opt/venv /opt/venv

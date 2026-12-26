@@ -42,9 +42,18 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8787, help="viewer port")
     parser.add_argument("--host", default="127.0.0.1", help="viewer bind (0.0.0.0 only in Docker)")
     parser.add_argument("--db", default=None, help="viewer database URL override")
+    parser.add_argument(
+        "--settings", action="store_true",
+        help="enable localhost configuration forms (requires --viewer)",
+    )
     # Giữ tương thích với entrypoint cũ: tham số chưa được hỗ trợ không làm
     # hỏng lệnh mặc định trong giai đoạn bootstrap.
     arguments, _ = parser.parse_known_args()
+    if arguments.settings:
+        if not arguments.viewer or arguments.bot or arguments.chat or arguments.sample_agent:
+            parser.error("--settings chỉ dùng cùng --viewer.")
+        if arguments.host not in {"127.0.0.1", "::1"}:
+            parser.error("Settings chỉ được mở trên 127.0.0.1 hoặc ::1.")
 
     if arguments.bot:
         from laplace.bot.runner import main as run_bot_main
@@ -55,7 +64,10 @@ def main() -> None:
     if arguments.viewer:
         from laplace.viewer.__main__ import serve
 
-        serve(port=arguments.port, database_url=arguments.db, host=arguments.host)
+        serve(
+            port=arguments.port, database_url=arguments.db, host=arguments.host,
+            enable_settings=arguments.settings,
+        )
         return
 
     if arguments.chat:

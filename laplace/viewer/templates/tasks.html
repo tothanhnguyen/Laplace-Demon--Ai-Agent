@@ -1,25 +1,66 @@
 {% extends "base.html" %}{% block title %}Tác vụ{% endblock %}
+{% from "_ui.html" import badge, dates, empty, icon, label %}
 {% block content %}
-<h1>Tác vụ ({{ total }})</h1>
-<form class="filter" method="get" action="/tasks">
-<label>Trạng thái<select name="status"><option value="">(tất cả)</option>
-{% for s in statuses %}<option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
-<label>Từ ngày (UTC)<input type="date" name="from" value="{{ date_from }}"></label>
-<label>Đến ngày (UTC)<input type="date" name="to" value="{{ date_to }}"></label>
-<button type="submit">Lọc</button>
+<header class="page-head">
+  <div>
+    <h1>Tác vụ</h1>
+    <p>Theo dõi các yêu cầu bot đã thực thi và kết quả kiểm chứng. Ngày và giờ hiển thị theo UTC.</p>
+  </div>
+</header>
+{% set filtered = status or date_from or date_to %}
+<form class="filter panel" method="get" action="/tasks" aria-label="Lọc tác vụ">
+  <label class="field">Trạng thái
+    <select name="status">
+      <option value="">Tất cả trạng thái</option>
+      {% if status and status not in statuses %}<option value="{{ status|safe_text }}" selected>{{ label(status) }}</option>{% endif %}
+      {% for s in statuses %}<option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ label(s) }}</option>{% endfor %}
+    </select>
+  </label>
+  {{ dates(date_from, date_to) }}
+  <div class="filter-actions">
+    <button type="submit">{{ icon('filter') }} Áp dụng</button>
+    {% if filtered %}<a class="button button--secondary" href="/tasks">Xóa bộ lọc</a>{% endif %}
+  </div>
 </form>
-<table><thead><tr><th>#</th><th>Tạo lúc (UTC)</th><th>Người dùng</th><th>Mục tiêu</th><th>Trạng thái</th><th>Kiểm chứng</th></tr></thead>
-<tbody>
-{% for item in tasks %}<tr>
-<td><a href="/tasks/{{ item.task.id }}">{{ item.task.id }}</a></td>
-<td>{{ item.task.created_at|fmt_dt }}</td>
-<td>{{ item.username|safe_text }} <span class="muted">{{ item.telegram_user_id|mask_id }}</span></td>
-<td>{{ item.task.goal|safe_text|truncate(120) }}</td>
-<td><span class="tag">{{ item.task.status }}</span></td>
-<td>{{ item.task.verification_status or '—' }}</td>
-</tr>{% else %}<tr><td colspan="6" class="muted">Chưa có tác vụ.</td></tr>{% endfor %}
-</tbody></table>
-<p class="muted">Trang {{ page }}/{{ pages }}
-{% if page > 1 %}<a href="/tasks?status={{ status }}&from={{ date_from }}&to={{ date_to }}&page={{ page - 1 }}">← trước</a>{% endif %}
-{% if page < pages %}<a href="/tasks?status={{ status }}&from={{ date_from }}&to={{ date_to }}&page={{ page + 1 }}">sau →</a>{% endif %}</p>
+<section class="panel" aria-labelledby="task-list">
+  <div class="panel-head">
+    <h2 id="task-list">Danh sách tác vụ</h2>
+    <span class="count num">{{ total }} tác vụ</span>
+  </div>
+  {% if tasks %}
+  <ul class="task-list" role="list">
+    {% for item in tasks %}
+    <li class="task-row">
+      <div>
+        <a class="task-link" href="/tasks/{{ item.task.id }}">{{ item.task.goal|safe_text|truncate(120) or 'Tác vụ #' ~ item.task.id }}{{ icon('right') }}</a>
+        <div class="task-meta">
+          <span class="mono">#{{ item.task.id }}</span>
+          <time datetime="{{ item.task.created_at.isoformat() }}Z">{{ item.task.created_at|fmt_dt }} UTC</time>
+          <span>{{ item.username|safe_text or 'Telegram' }} {{ item.telegram_user_id|mask_id }}</span>
+        </div>
+      </div>
+      <div class="badges task-states">{{ badge(item.task.status) }}{% if item.task.verification_status %}{{ badge(item.task.verification_status) }}{% endif %}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif page > pages %}
+  {% call empty('tasks', 'Không có tác vụ trên trang này') %}
+    <a class="button button--secondary" href="/tasks?{{ {'status': status, 'from': date_from, 'to': date_to}|urlencode }}">Về trang đầu</a>
+  {% endcall %}
+  {% elif filtered %}
+  {{ empty('filter', 'Không có tác vụ khớp bộ lọc', 'Thử đổi trạng thái hoặc mở rộng khoảng ngày (UTC).') }}
+  {% else %}
+  {{ empty('tasks', 'Chưa có tác vụ', 'Gửi một yêu cầu tra cứu hoặc đọc tài liệu cho bot trên Telegram, sau đó tải lại trang này.') }}
+  {% endif %}
+  {% if pages > 1 and page <= pages %}
+  {% set query = {'status': status, 'from': date_from, 'to': date_to}|urlencode %}
+  <nav class="pagination" aria-label="Phân trang tác vụ">
+    <span class="count num">Trang {{ page }} / {{ pages }}</span>
+    <div class="heading-actions">
+      {% if page > 1 %}<a class="button button--secondary" href="/tasks?{{ query }}&amp;page={{ page - 1 }}">{{ icon('left') }} Trang trước</a>{% endif %}
+      {% if page < pages %}<a class="button button--secondary" href="/tasks?{{ query }}&amp;page={{ page + 1 }}">Trang sau {{ icon('right') }}</a>{% endif %}
+    </div>
+  </nav>
+  {% endif %}
+</section>
 {% endblock %}

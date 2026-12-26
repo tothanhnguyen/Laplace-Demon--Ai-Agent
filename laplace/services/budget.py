@@ -181,6 +181,7 @@ class AttemptRecorder:
         payload: dict[str, Any],
         pricing: Mapping[str, tuple[float, float]],
         pricing_version: str,
+        plan_account: str | None = None,
     ) -> int:
         self.budget.check()
         prices = pricing.get(requested_model)
@@ -214,6 +215,8 @@ class AttemptRecorder:
             "outcome": "reserved",
             "usage_known": False,
         }
+        if plan_account is not None:
+            detail["plan_account"] = plan_account
         try:
             with session_scope(timeout_seconds=self.budget.remaining_seconds()) as session:
                 row = repo.record_llm_call(
@@ -247,12 +250,18 @@ class AttemptRecorder:
         completion_tokens: int | None,
         latency_ms: int,
         outcome: str,
+        token_quota: tuple[int, int] | None = None,
+        plan_windows: dict[str, tuple[float, int]] | None = None,
     ) -> None:
         ticket = self._tickets.get(attempt_id)
         if ticket is None:
             self._accounting_failure()
         assert ticket is not None
         prices = ticket.pricing.get(returned_model) if returned_model is not None else None
+        plan = ticket.detail["pricing_version"] == "chatgpt-plan"
+        if plan and returned_model:
+            # A dated model alias still draws on the plan, not the USD API budget.
+            prices = ticket.pricing[ticket.requested_model]
         usage_known = (
             outcome == "success" and prices is not None
             and type(prompt_tokens) is int and prompt_tokens >= 0
@@ -277,6 +286,10 @@ class AttemptRecorder:
             "outcome": outcome,
             "usage_known": usage_known,
         }
+        if token_quota is not None:
+            detail["token_limit"], detail["tokens_remaining"] = token_quota
+        if plan and plan_windows:
+            detail["plan_windows"] = plan_windows
         if usage_known:
             detail.update(input_price_per_million=str(input_rate),
                           output_price_per_million=str(output_rate))
@@ -309,5 +322,9 @@ class AttemptRecorder:
             ):
                 self.budget.overshoot = True
                 self.budget.stop_reason = "cost_limit"
-        elif outcome not in {"rate_limit", "format_rejected"}:
+        elif plan and outcome in {"chatgpt_auth", "chatgpt_limit", "output_limit"}:
+            self.budget.stop_reason = outcome
+        elif outcome in {"provider_error", "connection_error"} or outcome.startswith("http_"):
+            self.budget.stop_reason = "provider_error"
+        elif outcome not in {"rate_limit", "format_rejected", "transient"}:
             self.budget.stop_reason = "budget_unavailable"

@@ -7,10 +7,12 @@ sớm kèm hướng dẫn thay vì chạy tiếp rồi lỗi khó hiểu.
 
 import asyncio
 import logging
+import os
 
 from aiogram import Bot, Dispatcher
 
 from laplace import repo
+from laplace.accounts import Accounts, configured
 from laplace.bot import handlers
 from laplace.bot.handlers import drain_chat_workers, remove_approval_keyboard, router
 from laplace.bot.middleware import IdentityRateLimitMiddleware
@@ -52,6 +54,10 @@ async def send_restart_notices(bot: Bot, notices: list[InterruptedNotice]) -> No
         if notice.telegram_user_id <= 0:
             continue
         try:
+            if configured() and not await asyncio.to_thread(
+                lambda: Accounts().by_telegram(notice.telegram_user_id)
+            ):
+                continue
             for chunk in split_message(notice.text):
                 await bot.send_message(
                     chat_id=notice.telegram_user_id, text=chunk, parse_mode=None
@@ -97,8 +103,20 @@ async def run_bot() -> None:
 
     bot = Bot(token=settings.telegram_bot_token)
     dp = Dispatcher()
-    dp.message.middleware(IdentityRateLimitMiddleware())
-    dp.callback_query.middleware(IdentityRateLimitMiddleware())
+    gate = IdentityRateLimitMiddleware()
+    for observer in (dp.message, dp.callback_query):
+        if configured():
+            observer.outer_middleware(gate)
+        else:
+            observer.middleware(gate)
+    personal_task = None
+    directory = os.environ.get("LAPLACE_PERSONAL_DIR")
+    if directory or configured():
+        from laplace.bot import personal
+
+        private_router, worker = personal.build(bot, directory)
+        dp.include_router(private_router)
+        dp["personal_worker"] = worker
     dp.include_router(router)
     reminders = ReminderScheduler(bot, settings, maintenance=lambda: expire_approval_previews(bot))
 
@@ -109,9 +127,14 @@ async def run_bot() -> None:
             await remove_approval_keyboard(bot, record)
         await send_restart_notices(bot, recovery.notices)
         reminders.start()
+        if directory or configured():
+            personal_task = asyncio.create_task(personal.run(worker))
         await dp.start_polling(bot, close_bot_session=False)
     finally:
         stop_chat_admission()
+        if personal_task:
+            personal_task.cancel()
+            await asyncio.gather(personal_task, return_exceptions=True)
         cleanup = asyncio.create_task(_shutdown(bot, reminders))
         cancelled = False
         while True:

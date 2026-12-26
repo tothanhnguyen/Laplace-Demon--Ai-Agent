@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from laplace.accounts import Accounts, configured
 from laplace.config import Settings
 from laplace.db import session_scope
 from laplace.logging import safe_error_code
@@ -269,6 +270,11 @@ async def dispatch_due(
                 if clock() > item.due_at_utc:
                     rendered += "\n(Gửi trễ sau khi dịch vụ phục hồi.)"
                 try:
+                    if configured():
+                        owner = await asyncio.to_thread(Accounts().by_telegram,
+                                                        item.telegram_user_id)
+                        if owner is None:
+                            raise PermissionError("Inactive reminder owner")
                     sent = await asyncio.wait_for(
                         bot.send_message(
                             chat_id=item.telegram_user_id,

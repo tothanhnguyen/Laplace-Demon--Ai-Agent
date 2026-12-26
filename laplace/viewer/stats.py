@@ -11,6 +11,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from laplace.models import LLMCall, Step, Task, ToolCall
+from laplace.viewer.queries import ViewerScope
 
 TERMINAL_OK = "completed"
 
@@ -26,7 +27,8 @@ def _task_conditions(date_from: datetime | None, date_to: datetime | None) -> li
 
 def task_stats(session: Session, *, date_from: datetime | None, date_to: datetime | None
                ) -> dict[str, Any]:
-    conds = _task_conditions(date_from, date_to)
+    scope = ViewerScope(session)
+    conds = [scope.tasks(), *_task_conditions(date_from, date_to)]
     task_ids = select(Task.id).where(*conds)
     total = session.scalar(select(func.count(Task.id)).where(*conds)) or 0
     by_status = session.execute(
@@ -45,12 +47,13 @@ def task_stats(session: Session, *, date_from: datetime | None, date_to: datetim
         select(ToolCall.tool_name, func.count(ToolCall.id),
                func.sum(case((ToolCall.ok.is_(False), 1), else_=0)),
                func.avg(ToolCall.latency_ms))
-        .where(ToolCall.task_id.in_(task_ids)).group_by(ToolCall.tool_name)
+        .where(ToolCall.task_id.in_(task_ids), scope.tool_calls()).group_by(ToolCall.tool_name)
         .order_by(ToolCall.tool_name)
     ).all()
     # All model spend in the date range, including plain-chat/compaction calls
     # that carry no task_id; the per-day table below is task-attributed cost.
-    llm_conds = []
+    visible_calls = scope.llm_calls()
+    llm_conds = [visible_calls]
     if date_from:
         llm_conds.append(LLMCall.created_at >= date_from)
     if date_to:
@@ -65,6 +68,7 @@ def task_stats(session: Session, *, date_from: datetime | None, date_to: datetim
     day = func.date(Task.created_at)
     cost_per_task = (
         select(LLMCall.task_id, func.sum(LLMCall.cost_usd).label("cost"))
+        .where(visible_calls)
         .group_by(LLMCall.task_id).subquery()
     )
     by_day = session.execute(

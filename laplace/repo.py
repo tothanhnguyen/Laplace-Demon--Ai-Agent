@@ -760,6 +760,10 @@ _ACCOUNTING_DETAIL_KEYS = {
     "output_price_per_million",
     "outcome",
     "usage_known",
+    "token_limit",
+    "tokens_remaining",
+    "plan_account",
+    "plan_windows",
 }
 _ATTEMPT_OUTCOMES = {
     "reserved",
@@ -768,6 +772,12 @@ _ATTEMPT_OUTCOMES = {
     "format_rejected",
     "timeout",
     "error",
+    "provider_error",
+    "chatgpt_auth",
+    "chatgpt_limit",
+    "output_limit",
+    "connection_error",
+    "transient",
     "interrupted",
 }
 
@@ -782,16 +792,35 @@ def _validated_accounting_detail(detail: str | None) -> str | None:
         raise ValueError("Accounting detail must be a JSON object.") from exc
     if not isinstance(values, dict) or not values.keys() <= _ACCOUNTING_DETAIL_KEYS:
         raise ValueError("Unsupported accounting detail fields.")
+    if "token_limit" in values or "tokens_remaining" in values:
+        limit, left = values.get("token_limit"), values.get("tokens_remaining")
+        if type(limit) is not int or type(left) is not int or not 0 <= left <= limit < 10**18:
+            raise ValueError("Invalid token quota metadata.")
     for key, value in values.items():
+        if key == "plan_windows":
+            if not isinstance(value, dict) or not value.keys() <= {"300", "10080"}:
+                raise ValueError("Unsupported plan windows.")
+            for item in value.values():
+                if not (
+                    isinstance(item, list) and len(item) == 2
+                    and type(item[0]) in (float, int) and 0 <= item[0] <= 100
+                    and type(item[1]) is int and 0 < item[1] < 2**40
+                ):
+                    raise ValueError("Invalid plan window.")
+            continue
         if key == "usage_known":
             if not isinstance(value, bool):
                 raise ValueError("Accounting usage_known must be boolean.")
+        elif key in {"token_limit", "tokens_remaining"}:
+            continue
         elif key == "returned_model" and value is None:
             continue
         elif not isinstance(value, str):
             raise ValueError("Accounting metadata must use string representations.")
         elif key == "outcome" and value not in _ATTEMPT_OUTCOMES:
-            raise ValueError("Unsupported accounting attempt outcome.")
+            if not (len(value) == 8 and value.startswith("http_") and value[5:].isascii()
+                    and value[5:].isdigit() and 400 <= int(value[5:]) <= 599):
+                raise ValueError("Unsupported accounting attempt outcome.")
         elif key in {"input_price_per_million", "output_price_per_million"}:
             try:
                 rate = Decimal(value)

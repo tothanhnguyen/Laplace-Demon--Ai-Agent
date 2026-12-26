@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -60,9 +61,11 @@ def test_stats_match_direct_sql_and_csv(client) -> None:
         ) >= 1
     page = client.get("/stats")
     assert page.status_code == 200
-    assert f"<td>{total}</td>" in page.text
-    assert f"{completed} ({completed / total * 100:.0f}%)" in page.text
-    assert f"{steps / total:.2f}" in page.text and f"<td>{llm_calls}</td>" in page.text
+    text = " ".join(re.sub(r"<[^>]+>", " ", page.text).split())
+    assert f"Tổng tác vụ {total}" in text
+    assert f"Hoàn thành {completed / total * 100:.0f}% {completed} trên {total} tác vụ" in text
+    assert f"Số bước trung bình {steps / total:.2f}" in text
+    assert f"Lời gọi mô hình {llm_calls}" in text
     assert "web_search" in page.text
     csv_text = client.get("/stats.csv").text
     rows = list(csv.DictReader(io.StringIO(csv_text)))
@@ -79,6 +82,8 @@ def test_evals_list_detail_and_csv(client) -> None:
     assert detail.status_code == 200
     assert "expected_mismatch" in detail.text and 'href="/tasks/1"' in detail.text
     assert "n02-b" in detail.text and "task_status" in detail.text
+    text = " ".join(re.sub(r"<[^>]+>", " ", detail.text).split())
+    assert "normal 2 / 3 67%" in text
     assert client.get("/evals/nope").status_code == 404
     rows = list(csv.DictReader(io.StringIO(client.get("/evals/run-a.csv").text)))
     assert [r["case_id"] for r in rows] == ["n01-a", "n02-b", "n03-c"]

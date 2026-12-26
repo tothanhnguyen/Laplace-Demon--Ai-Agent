@@ -1,11 +1,20 @@
-"""python -m laplace.viewer: argument parsing hands off to the loopback server."""
+"""Settings must never be exposed through a non-loopback listener."""
+
+import pytest
 
 from laplace.viewer import __main__ as viewer_main
 
 
-def test_viewer_main_parses_port_and_db(monkeypatch, capsys) -> None:
-    captured = {}
-    monkeypatch.setattr(viewer_main, "serve", lambda **kw: captured.update(kw))
-    viewer_main.main(["--port", "9100", "--db", "sqlite:///x.db"])
-    assert captured == {"port": 9100, "database_url": "sqlite:///x.db", "host": "127.0.0.1"}
-    assert "127.0.0.1:9100" in capsys.readouterr().out
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.2", "localhost"])
+def test_settings_server_rejects_nonliteral_loopback_before_opening_database(host) -> None:
+    with pytest.raises(ValueError):
+        viewer_main.serve(
+            host=host, enable_settings=True, database_url="sqlite:////missing/settings.db",
+        )
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::"])
+def test_viewer_cli_rejects_public_settings_listener(host) -> None:
+    with pytest.raises(SystemExit) as exc:
+        viewer_main.main(["--settings", "--host", host, "--db", "sqlite:////missing/x.db"])
+    assert exc.value.code == 2

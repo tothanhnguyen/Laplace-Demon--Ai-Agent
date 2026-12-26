@@ -10,6 +10,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from laplace import config
+from laplace.accounts import current_account
+
 
 class BudgetStop(RuntimeError):
     """Terminal execution stop; never include request or provider error text."""
@@ -32,6 +35,7 @@ class AttemptObserver(Protocol):
         payload: dict[str, Any],
         pricing: Mapping[str, tuple[float, float]],
         pricing_version: str,
+        plan_account: str | None = None,
     ) -> int: ...
 
     def finish(
@@ -43,6 +47,8 @@ class AttemptObserver(Protocol):
         completion_tokens: int | None,
         latency_ms: int,
         outcome: str,
+        token_quota: tuple[int, int] | None = None,
+        plan_windows: dict[str, tuple[float, int]] | None = None,
     ) -> None: ...
 
 
@@ -108,19 +114,21 @@ class MissingAPIKeyError(RuntimeError):
     """Thiếu API key cho provider đã chọn; message kèm URL trang lấy key."""
 
 
-def resolve_provider_config(name: str) -> tuple[Any, str | None, str]:
+def resolve_provider_config(
+    name: str, *, settings: config.Settings | None = None,
+) -> tuple[Any, str | None, str]:
     """Trả ``(preset, api_key, model)`` theo registry và settings hiện tại.
 
     Thứ tự chọn model: ``LAPLACE_LLM_MODEL`` (override chung) > model mặc định
     của preset. Hàm chỉ đọc cấu hình, không gọi API hay ghi file.
     """
-    from laplace.config import Settings
     from laplace.llm.presets import PRESETS
 
     if name not in PRESETS:
         raise ValueError("Unknown LLM provider configuration.")
     preset = PRESETS[name]
-    settings = Settings()
+    if settings is None:
+        settings = config.Settings().for_agent()
     api_key = getattr(settings, preset.settings_field, "") or None
     model = settings.llm_model or preset.default_model
     if model not in preset.pricing:
@@ -128,32 +136,43 @@ def resolve_provider_config(name: str) -> tuple[Any, str | None, str]:
     return preset, api_key, model
 
 
-def get_provider(name: str | None = None) -> LLMProvider:
+def get_provider(
+    name: str | None = None, *, settings: config.Settings | None = None,
+) -> LLMProvider:
     """Factory chọn provider theo preset registry (S2-05).
 
     ``mock`` must be selected explicitly. Unknown provider/model/profile fails
     before network access. Paid and known-zero presets carry exact prices and
     an output-cap profile; missing credentials raise ``MissingAPIKeyError``.
+    Supply the same resolved settings as the turn budget to pin one revision.
     """
-    from laplace.config import Settings
-    from laplace.llm.presets import PRESETS, missing_key_message
+    from laplace.llm.presets import missing_key_message
 
-    name = name or Settings().llm_provider
+    if not name:
+        if settings is None:
+            settings = config.Settings().for_agent()
+        name = settings.llm_provider
+    account = current_account()
+    if account and not account.admin and name in {"router9", "mock"}:
+        raise ValueError("Unsupported member provider.")
     if name == "mock":
         from laplace.llm.mock import MockLLM
 
         return MockLLM()
-    if name not in PRESETS:
-        raise ValueError("Unknown LLM provider configuration.")
+    if settings is None:
+        settings = config.Settings().for_agent()
 
-    preset, api_key, model = resolve_provider_config(name)
+    preset, api_key, model = resolve_provider_config(name, settings=settings)
     if not api_key:
         raise MissingAPIKeyError(missing_key_message(preset))
 
     from laplace.llm.openai_provider import OpenAIProvider
 
     # The local gateway address is deployment-specific (host vs. container).
-    base_url = Settings().router9_base_url if name == "router9" else preset.base_url
+    base_url = settings.router9_base_url if name == "router9" else preset.base_url
+    if account and not account.admin and name == "openai":
+        # Do not send a member's key to a host-supplied OPENAI_BASE_URL.
+        base_url = "https://api.openai.com/v1"
     return OpenAIProvider(
         api_key=api_key,
         model=model,

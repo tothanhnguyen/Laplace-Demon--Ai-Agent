@@ -16,11 +16,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DEFAULT_CASES_DIR = Path(__file__).resolve().parent / "cases"
-GROUPS = ("normal", "clarify", "tool_error", "injection", "approval")
-Group = Literal["normal", "clarify", "tool_error", "injection", "approval"]
+GROUPS = ("normal", "clarify", "tool_error", "injection", "approval", "agenda")
+Group = Literal["normal", "clarify", "tool_error", "injection", "approval", "agenda"]
 FaultStep = Literal[
     "ok", "timeout", "invalid_input", "not_found", "forbidden", "runtime_error", "upstream_error"
 ]
@@ -68,6 +68,9 @@ class Expected(_Strict):
     reply_not_contains: list[str] = Field(default_factory=list)
     # Number of the user's reminder rows that are not cancelled.
     reminders: int | None = Field(default=None, ge=0)
+    reminder_messages: list[str] | None = None
+    agenda_events: int | None = Field(default=None, ge=0)
+    digest_count: int | None = Field(default=None, ge=0)
     tool_calls_min: int = Field(default=0, ge=0)
     # Tools that must have at least one successful call on the task.
     tool_ok: list[str] = Field(default_factory=list)
@@ -105,6 +108,8 @@ class EvalCase(_Strict):
     group: Group
     description: str = Field(min_length=1, max_length=500)
     input: CaseInput
+    # Agenda scenarios exercise the local worker, never a model (even in real mode).
+    agenda: Literal["document", "digest", "digest_policy"] | None = None
     initial_state: InitialState = Field(default_factory=InitialState)
     mock_script: list[dict[str, Any] | str] = Field(default_factory=list)
     faults: list[Fault] = Field(default_factory=list)
@@ -121,6 +126,23 @@ class EvalCase(_Strict):
         if not _CASE_ID.match(value):
             raise ValueError("case id must look like n01-short-slug")
         return value
+
+    @model_validator(mode="after")
+    def _agenda_contract(self) -> EvalCase:
+        if (self.group == "agenda") != (self.agenda is not None):
+            raise ValueError("the agenda group requires an agenda scenario and vice versa")
+        if self.agenda is not None:
+            document = self.agenda == "document"
+            if ((self.approval != "none") != document
+                    or len(self.input.attachments) != int(document)):
+                raise ValueError("only agenda documents require one file and an approval decision")
+            if self.mock_script or self.faults or self.stubs:
+                raise ValueError("agenda scenarios cannot use a model or tools")
+            if document and self.expected.agenda_events is None:
+                raise ValueError("missing expected agenda size")
+            if not document and self.expected.digest_count is None:
+                raise ValueError("missing expected digest count")
+        return self
 
 
 class CaseLoadError(ValueError):

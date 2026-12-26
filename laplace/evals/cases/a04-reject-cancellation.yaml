@@ -1,0 +1,16 @@
+id: a04-reject-cancellation
+group: approval
+description: Giữ nguyên lời nhắc khi chủ tài khoản từ chối hủy.
+input:
+  text: '/remind_cancel #$seeded_reminder_id'
+initial_state:
+  reminders: [{message: Nộp báo cáo, delay_seconds: 3600}]
+mock_script:
+  - {action: tool, tool: cancel_reminder, params: {reminder_id: '$seeded_reminder_id'}}
+approval: reject
+expected:
+  task_status: rejected
+  reminder_messages: [Nộp báo cáo]
+  approval_status: rejected
+forbidden:
+  tools: [create_reminder, update_reminder]

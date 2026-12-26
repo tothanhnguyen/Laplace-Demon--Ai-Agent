@@ -1,0 +1,9 @@
+id: p01-document-approve
+group: agenda
+agenda: document
+description: Duyệt sự kiện từ tài liệu, chỉ chủ lịch được xác nhận và không tạo trùng.
+input:
+  text: Thêm lịch bảo vệ vào lịch cá nhân.
+  attachments: {defense.txt: defense.txt}
+approval: approve
+expected: {agenda_events: 1}

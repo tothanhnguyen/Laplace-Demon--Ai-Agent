@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Cấu hình{% endblock %}
+{% block context_label %}Cấu hình cục bộ{% endblock %}
+{% block head %}
+<style>
+.settings-page { overflow-wrap: anywhere; }
+.settings-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+.settings-panel { padding: 18px 21px; margin-bottom: 18px; }
+.settings-panel p { margin-top: 8px; }
+.settings-form label { display: block; margin: 12px 0 4px; font-weight: 650; }
+.settings-form button { margin-top: 12px; }
+.settings-notice { padding: 12px 16px; margin: 0 0 18px; border-left: 3px solid var(--control); border-radius: 6px; background: var(--soft); }
+.settings-notice.bad { border-color: var(--ink); }
+.settings-panel .settings-notice { margin-top: 12px; }
+.settings-help { font-size: .86rem; color: var(--muted); }
+.settings-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; margin-top: 12px; }
+.settings-status dd { font-size: .86rem; font-weight: 650; }
+@media (max-width: 800px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-panel { padding-inline: 14px; }
+}
+</style>
+{% endblock %}
+{% block content %}
+<div class="settings-page">
+<header class="page-head">
+  <div>
+    <h1>Cấu hình</h1>
+    <p>Đổi mô hình hoặc thông tin truy cập của bot Telegram. Các thay đổi lưu vào <code>.env</code> và chỉ có hiệu lực sau khi khởi động lại bot.</p>
+  </div>
+</header>
+{% if message %}<div class="settings-notice{% if is_error %} bad{% endif %}" role="{% if is_error %}alert{% else %}status{% endif %}">{{ message }}</div>{% endif %}
+<div class="settings-layout">
+<div>
+<section class="settings-panel panel" aria-labelledby="llm-heading">
+<h2 id="llm-heading">Mô hình ngôn ngữ</h2>
+<p>Provider đã lưu: <strong>{{ saved_provider.label if saved_provider else 'Không hợp lệ — chọn lại provider' }}</strong><br>Model đã lưu: <strong>{{ snapshot.model or 'Mặc định của provider' }}</strong></p>
+{% if snapshot.llm_overrides %}
+<div class="settings-notice bad" role="note">Không thể lưu LLM vì environment đang ghi đè: {% for name in snapshot.llm_overrides %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. Bỏ override trong nguồn deployment, khởi động lại viewer rồi tải lại trang.</div>
+{% endif %}
+<form class="settings-form" method="get" action="/settings">
+<label for="provider-choice">Provider</label>
+<select id="provider-choice" name="provider" aria-describedby="provider-help">
+{% for provider in snapshot.providers %}<option value="{{ provider.name }}"{% if provider.name == selected.name %} selected{% endif %}>{{ provider.label }}</option>{% endfor %}
+</select>
+<p id="provider-help" class="settings-help">Chọn provider rồi bấm bên dưới để nạp model mặc định trước khi nhập API key. Thao tác này chưa lưu cấu hình.</p>
+<button class="button--secondary" type="submit">Nạp danh sách mô hình</button>
+</form>
+<form class="settings-form" method="post" action="/settings/llm" autocomplete="off">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="revision" value="{{ snapshot.revision }}">
+<input type="hidden" name="provider" value="{{ selected.name }}">
+<label for="llm-model">Model cho {{ selected.label }}</label>
+<select id="llm-model" name="model">
+{% for model in selected.models %}<option value="{{ model }}"{% if model == selected_model %} selected{% endif %}>{{ model }}</option>{% else %}<option value="">Mock — không gọi provider</option>{% endfor %}
+</select>
+<label for="llm-key">API key cho {{ selected.label }}</label>
+<input id="llm-key" type="password" name="api_key" autocomplete="new-password" maxlength="4096" spellcheck="false" autocapitalize="none" aria-describedby="llm-key-help">
+<p id="llm-key-help" class="settings-help">Để trống để giữ key đã lưu. Provider thật cần key đã lưu hoặc key mới. Mock không dùng key và không xóa key của provider khác.</p>
+<p>Key đã lưu: <strong>{{ 'Đã đặt' if selected.has_key else 'Chưa đặt' }}</strong></p>
+<button type="submit"{% if snapshot.llm_overrides %} disabled{% endif %}>Lưu cấu hình LLM</button>
+</form>
+</section>
+<section class="settings-panel panel" aria-labelledby="telegram-heading">
+<h2 id="telegram-heading">Telegram</h2>
+<p>Bot token đã lưu: <strong>{{ 'Đã đặt' if snapshot.telegram_configured else 'Chưa đặt' }}</strong></p>
+{% if snapshot.telegram_overrides %}
+<div class="settings-notice bad" role="note">Không thể lưu Telegram vì environment đang ghi đè: {% for name in snapshot.telegram_overrides %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. Bỏ override trong nguồn deployment, khởi động lại viewer rồi tải lại trang.</div>
+{% endif %}
+<form class="settings-form" method="post" action="/settings/telegram" autocomplete="off">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="revision" value="{{ snapshot.revision }}">
+<label for="telegram-token">Bot token Telegram</label>
+<input id="telegram-token" type="password" name="token" autocomplete="new-password" maxlength="4096" spellcheck="false" autocapitalize="none" aria-describedby="telegram-help">
+<p id="telegram-help" class="settings-help">Để trống để giữ token đã lưu. Lưu token không đổi cấu hình LLM.</p>
+<button type="submit"{% if snapshot.telegram_overrides %} disabled{% endif %}>Lưu token Telegram</button>
+</form>
+</section>
+</div>
+<aside>
+<section class="settings-panel panel" aria-labelledby="providers-heading">
+<h2 id="providers-heading">Key provider đã lưu</h2>
+<dl class="settings-status">
+{% for provider in snapshot.providers %}<dt>{{ provider.label }}</dt><dd>{{ 'Đã đặt' if provider.has_key else 'Chưa đặt' }}</dd>{% endfor %}
+</dl>
+<p class="settings-help">Chỉ phản ánh file đã lưu; không kiểm tra key còn dùng được, quota hoặc bot online. Lưu không gọi API.</p>
+</section>
+<section class="settings-panel panel" aria-labelledby="apply-heading">
+<h2 id="apply-heading">Áp dụng sau khi lưu</h2>
+<p><strong>Bot native:</strong> chờ bot xong lượt, dừng bằng Ctrl+C rồi chạy lại <code>python -m laplace --bot</code>.</p>
+<p><strong>Bot Docker:</strong> dùng <code>docker compose up -d --force-recreate bot</code>. Chỉ <code>docker compose restart bot</code> không nạp lại <code>env_file</code>.</p>
+<p class="settings-help">Settings không restart bot. Không chạy thêm bot native cùng token khi bot Docker đang polling. Settings native sửa file trên host; Docker viewer vẫn chỉ đọc.</p>
+<p class="settings-help">Nhập khóa nguyên văn. Các dạng nội suy <code>$NAME</code>, <code>${NAME}</code> và <code>$$</code> không được chấp nhận.</p>
+</section>
+<p><a href="/stats">Xem token vào/ra và chi phí → Thống kê</a></p>
+</aside>
+</div>
+</div>
+{% endblock %}

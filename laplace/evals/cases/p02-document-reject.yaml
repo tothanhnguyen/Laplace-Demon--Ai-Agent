@@ -1,0 +1,9 @@
+id: p02-document-reject
+group: agenda
+agenda: document
+description: Từ chối sự kiện từ tài liệu, không thể dùng lại nút duyệt cũ.
+input:
+  text: Không thêm lịch bảo vệ nữa.
+  attachments: {defense.txt: defense.txt}
+approval: reject
+expected: {agenda_events: 0}

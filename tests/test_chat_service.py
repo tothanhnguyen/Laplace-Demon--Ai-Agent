@@ -90,6 +90,18 @@ def _install_mock(monkeypatch, script):
     return mock
 
 
+def test_telegram_group_prompt_never_includes_senders_private_history(monkeypatch):
+    mock = _install_mock(monkeypatch, [
+        {"action": "final", "final_answer": "private-reply-123"},
+        {"action": "final", "final_answer": "group-reply-456"},
+    ])
+    handle_message(4321, "owner", "private-message-123")
+    handle_message(4321, "owner", "group-message-456", is_private_chat=False)
+    prompt = str(mock.calls[-1]["messages"])
+    assert "group-message-456" in prompt
+    assert "private-message-123" not in prompt and "private-reply-123" not in prompt
+
+
 def _configure_reminder_tool(monkeypatch) -> None:
     from laplace.tools import reminders as reminder_tools
 

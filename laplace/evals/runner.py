@@ -24,7 +24,7 @@ from laplace.db import init_db, reset_engine_for_tests, session_scope
 from laplace.evals.cases import EvalCase
 from laplace.evals.checks import CheckResult, evaluate, failure_group
 from laplace.evals.faults import install_faults
-from laplace.llm.base import get_provider, resolve_provider_config
+from laplace.llm.base import LLMProvider, get_provider, resolve_provider_config
 from laplace.llm.mock import MockLLM
 from laplace.logging import redact_text
 from laplace.models import Reminder, Step, Task, ToolApproval, ToolCall
@@ -119,7 +119,7 @@ def _facts(user_id: int, reply: str) -> dict[str, Any]:
         facts: dict[str, Any] = {
             "reply": reply, "task_id": None, "task_status": None, "stop_reason": None,
             "verification_status": None, "tool_calls": [], "active_reminders": 0,
-            "approval_status": None,
+            "approval_status": None, "reminder_messages": [],
         }
         if user is None:
             return facts
@@ -143,10 +143,11 @@ def _facts(user_id: int, reply: str) -> dict[str, Any]:
                     select(ToolCall).where(ToolCall.task_id == task.id).order_by(ToolCall.id)
                 )
             ]
-        facts["active_reminders"] = len([
-            r for r in session.scalars(select(Reminder).where(Reminder.user_id == user.id))
-            if r.status != "cancelled"
-        ])
+        facts["reminder_messages"] = sorted(session.scalars(
+            select(Reminder.message).where(Reminder.user_id == user.id,
+                                           Reminder.status != "cancelled")
+        ))
+        facts["active_reminders"] = len(facts["reminder_messages"])
         approval = session.scalars(
             select(ToolApproval).where(ToolApproval.user_id == user.id)
             .order_by(ToolApproval.id.desc())
@@ -202,7 +203,11 @@ def _with_budget(case: EvalCase, run: Callable[[], Any]) -> Any:
         chat.Settings = previous  # type: ignore[assignment]
 
 
-def run_case(case: EvalCase, index: int, provider_mode: str) -> CaseResult:
+def run_case(
+    case: EvalCase, index: int, provider_mode: str,
+    provider_factory: Callable[[], LLMProvider] | None = None,
+    *, context_strategy: chat.ContextStrategy = "sprint3",
+) -> CaseResult:
     user_id = BASE_USER_ID + index
     result = CaseResult(case=case, user_id=user_id)
     offline = provider_mode == "mock"
@@ -212,13 +217,20 @@ def run_case(case: EvalCase, index: int, provider_mode: str) -> CaseResult:
 
     started = time.monotonic()
     try:
+        if case.agenda:
+            from laplace.evals.agenda import exercise
+
+            result.checks = exercise(case, user_id)
+            result.failure_group = failure_group(result.checks, None)
+            return result
         _installed, restore = install_faults(
             [(f.tool, list(f.script)) for f in case.faults], stub_texts=case.stubs,
             offline=offline,
         )
         reminder_id = _seed(user_id, case.id, case)
         script = _substitute(copy.deepcopy(case.mock_script), reminder_id)
-        provider = MockLLM(script=script or None) if offline else get_provider()
+        factory = provider_factory or get_provider
+        provider = MockLLM(script=script or None) if offline else factory()
         text = _substitute(case.input.text, reminder_id)
         lease = memory.admit_chat_turn(user_id)
         if lease is None:
@@ -226,6 +238,7 @@ def run_case(case: EvalCase, index: int, provider_mode: str) -> CaseResult:
         attachments = {k: Path(v) for k, v in case.input.attachments.items()} or None
         reply = _with_budget(case, lambda: chat._run_reserved_message(
             lease, user_id, case.id, text, provider=provider,
+            context_strategy=context_strategy,
             transport=case.input.transport, is_private_chat=True,
             attachments=attachments, chat_id=user_id,
         ))
@@ -250,11 +263,16 @@ def run_case(case: EvalCase, index: int, provider_mode: str) -> CaseResult:
 def model_name(provider_mode: str) -> str:
     if provider_mode == "mock":
         return "mock"
-    return resolve_provider_config(Settings().llm_provider)[2]
+    settings = Settings().for_agent()
+    return resolve_provider_config(settings.llm_provider, settings=settings)[2]
 
 
-def run_suite(cases: list[EvalCase], *, provider_mode: str, run_dir: Path, run_id: str
-              ) -> SuiteResult:
+def run_suite(
+    cases: list[EvalCase], *, provider_mode: str, run_dir: Path, run_id: str,
+    progress: Callable[[SuiteResult, EvalCase | None], None] | None = None,
+    provider_factory: Callable[[], LLMProvider] | None = None, model: str | None = None,
+    context_strategy: chat.ContextStrategy = "sprint3",
+) -> SuiteResult:
     """Run every case on a fresh database under ``run_dir``; the engine stays bound after.
 
     A run id is never reused: an existing database would make user ids collide and
@@ -267,9 +285,16 @@ def run_suite(cases: list[EvalCase], *, provider_mode: str, run_dir: Path, run_i
     reset_engine_for_tests(f"sqlite:///{database}")
     init_db()
     memory.start_chat_admission()
-    suite = SuiteResult(run_id, provider_mode, model_name(provider_mode), datetime.now(UTC))
+    suite = SuiteResult(run_id, provider_mode, model or model_name(provider_mode),
+                        datetime.now(UTC))
     for index, case in enumerate(cases):
-        suite.results.append(run_case(case, index, provider_mode))
+        if progress:
+            progress(suite, case)
+        suite.results.append(run_case(
+            case, index, provider_mode, provider_factory, context_strategy=context_strategy,
+        ))
     suite.finished_at = datetime.now(UTC)
+    if progress:
+        progress(suite, None)
     return suite
 

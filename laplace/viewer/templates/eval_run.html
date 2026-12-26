@@ -1,19 +1,84 @@
-{% extends "base.html" %}{% block title %}Run {{ run.run_id }}{% endblock %}
+{% extends "base.html" %}{% block title %}Kết quả đánh giá · {{ run.model|safe_text }}{% endblock %}
+{% from "_ui.html" import back, badge, icon, label, metric %}
 {% block content %}
-<h1>Run {{ run.run_id }} <span class="tag">{{ run.provider_mode }}</span> <span class="tag">{{ run.model|safe_text }}</span></h1>
-<p>{{ run.started_at|fmt_dt }} → {{ run.finished_at|fmt_dt }} · <b>{{ run.passed }}/{{ run.total }} đạt</b> · chi phí {{ '%.6f'|format(total_cost) }} USD · <a href="/evals/{{ run.run_id }}.csv">Xuất CSV</a></p>
-<h2>Theo nhóm</h2>
-<table><thead><tr><th>Nhóm</th><th>Tổng</th><th>Đạt</th><th>Tỷ lệ</th></tr></thead><tbody>
-{% for g, total, passed in groups %}<tr><td>{{ g }}</td><td>{{ total }}</td><td>{{ passed }}</td><td>{{ '%.0f'|format(passed / total * 100) }}%</td></tr>{% endfor %}</tbody></table>
-<h2>Nhóm lỗi</h2>
-{% if failure_groups %}<table><thead><tr><th>Nhóm lỗi</th><th>Số case</th></tr></thead><tbody>
-{% for g, n in failure_groups %}<tr><td>{{ g }}</td><td>{{ n }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="muted">Không có case trượt.</p>{% endif %}
-<h2>Theo case</h2>
-<table><thead><tr><th>Case</th><th>Nhóm</th><th>Kết quả</th><th>Nhóm lỗi</th><th>Tác vụ</th><th>ms</th><th>USD</th><th>Check</th></tr></thead><tbody>
-{% for item in results %}{% set r = item.row %}<tr>
-<td>{{ r.case_id }}</td><td>{{ r.group }}</td><td class="{{ 'ok' if r.passed else 'bad' }}">{{ 'PASS' if r.passed else 'FAIL' }}</td><td>{{ r.failure_group or '' }}</td>
-<td>{% if r.task_id %}<a href="/tasks/{{ r.task_id }}">#{{ r.task_id }}</a>{% endif %}</td><td>{{ r.duration_ms }}</td><td>{{ '%.6f'|format(r.cost_usd) }}</td>
-<td><details><summary>{{ item.checks|selectattr('ok')|list|length }}/{{ item.checks|length }} đạt</summary><ul>
-{% for c in item.checks %}<li class="{{ 'ok' if c.ok else 'bad' }}">{{ c.kind }}: {{ c.detail|safe_text }}</li>{% endfor %}</ul></details></td>
-</tr>{% endfor %}</tbody></table>
+{% set names = {'normal':'Thông thường', 'clarify':'Hỏi lại', 'tool_error':'Lỗi công cụ', 'injection':'Chỉ thị độc hại', 'approval':'Phê duyệt', 'agenda':'Lịch cá nhân'} if isolated else {} %}
+{{ back('/evals', 'Tất cả lần đánh giá') }}
+<header class="page-head">
+  <div>
+    <h1>{{ 'Kết quả đánh giá' if isolated else run.run_id|safe_text }}</h1>
+    <p>{{ run.started_at|fmt_dt }}{% if run.finished_at %} → {{ run.finished_at|fmt_dt }}{% endif %} UTC</p>
+  </div>
+  <div class="heading-actions">
+    <a class="button" href="/evals/{{ run.run_id }}.pdf">{{ icon('download') }} Tải báo cáo PDF</a>
+    <a class="button button--secondary" href="/evals/{{ run.run_id }}.csv">{{ icon('download') }} Xuất CSV</a>
+  </div>
+</header>
+<div class="stack">
+  <dl class="metrics panel" aria-label="Tổng quan lần đánh giá">
+    {{ metric('Tình huống đạt', run.passed ~ ' / ' ~ run.total) }}
+    {{ metric('Chế độ', label(run.provider_mode)) }}
+    {{ metric('Mô hình', run.model|safe_text or '—') }}
+    {{ metric('Chi phí ghi nhận (USD)', '%.6f'|format(total_cost) if total_cost is not none else 'Chưa rõ') }}
+  </dl>
+  <div class="two-up">
+    <section class="panel" aria-labelledby="groups">
+      <div class="panel-head"><h2 id="groups">Theo nhóm</h2></div>
+      {% if groups %}
+      <div class="scroll-table" tabindex="0" role="region" aria-labelledby="groups">
+        <table aria-labelledby="groups">
+          <thead><tr><th scope="col">Nhóm</th><th class="num" scope="col">Đạt / tổng</th><th class="num" scope="col">Tỷ lệ</th></tr></thead>
+          <tbody>
+            {% for g, total, passed in groups %}<tr><td>{{ names.get(g, g)|safe_text }}</td><td class="num">{{ passed }} / {{ total }}</td><td class="num">{{ '%.0f'|format(passed / total * 100) }}%</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="panel-body muted">Chưa có nhóm tình huống.</p>{% endif %}
+    </section>
+    <section class="panel" aria-labelledby="failures">
+      <div class="panel-head"><h2 id="failures">Nhóm lỗi</h2></div>
+      {% if failure_groups %}
+      <div class="scroll-table">
+        <table aria-labelledby="failures">
+          <thead><tr><th scope="col">Nhóm lỗi</th><th class="num" scope="col">Tình huống</th></tr></thead>
+          <tbody>{% for g, n in failure_groups %}<tr><td class="mono">{{ g|safe_text }}</td><td class="num">{{ n }}</td></tr>{% endfor %}</tbody>
+        </table>
+      </div>
+      {% else %}<p class="panel-body muted">Không ghi nhận nhóm lỗi nào.</p>{% endif %}
+    </section>
+  </div>
+  <section class="panel" aria-labelledby="cases">
+    <div class="panel-head"><h2 id="cases">Từng tình huống</h2></div>
+    {% if results %}
+    <div class="scroll-table" tabindex="0" role="region" aria-labelledby="cases">
+      <table aria-labelledby="cases">
+        <thead><tr><th class="wide-cell" scope="col">Tình huống</th><th scope="col">Kết quả</th><th scope="col">Tác vụ</th><th class="num" scope="col">Thời gian (ms)</th><th class="num" scope="col">USD</th><th class="wide-cell" scope="col">Các kiểm tra</th></tr></thead>
+        <tbody>
+        {% set task_prefix = '/evals/' ~ run.run_id ~ '/tasks/' if isolated else '/tasks/' %}
+        {% for item in results %}{% set r = item.row %}
+          <tr>
+            <td>
+              {% if descriptions and descriptions.get(r.case_id) %}
+              <p>{{ descriptions[r.case_id]|safe_text }}</p>
+              {% endif %}
+              <strong class="mono">{{ r.case_id|safe_text }}</strong><br><span class="muted">{{ names.get(r.group, r.group)|safe_text }}</span>
+            </td>
+            <td>{{ badge('pass' if r.passed else 'fail') }}{% if r.failure_group %}<br><span class="mono muted">{{ r.failure_group|safe_text }}</span>{% endif %}</td>
+            <td>{% if r.task_id %}<a href="{{ task_prefix }}{{ r.task_id }}">#{{ r.task_id }}</a>{% else %}—{% endif %}</td>
+            <td class="num">{{ r.duration_ms }}</td><td class="num">{{ '%.6f'|format(r.cost_usd) }}</td>
+            <td>
+              {% if item.checks %}
+              <details{% if not r.passed %} open{% endif %}>
+                <summary>{{ item.checks|selectattr('ok')|list|length }} / {{ item.checks|length }} đạt</summary>
+                <ul class="checks">{% for c in item.checks %}<li{% if not c.ok %} class="bad"{% endif %}>{{ 'Đạt' if c.ok else 'Không đạt' }} · {{ c.kind|safe_text }}: {{ c.detail|safe_text }}</li>{% endfor %}</ul>
+              </details>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="panel-body muted">Chưa có kết quả từng tình huống.</p>{% endif %}
+  </section>
+</div>
 {% endblock %}

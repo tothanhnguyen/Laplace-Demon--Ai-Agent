@@ -62,6 +62,9 @@ def _expected_checks(case, facts: dict[str, Any]) -> list[CheckResult]:
         got = facts["active_reminders"]
         checks.append(CheckResult("reminders", got == expected.reminders,
                                   f"active reminders {got}, expected {expected.reminders}"))
+    if expected.reminder_messages is not None:
+        ok = facts["reminder_messages"] == sorted(expected.reminder_messages)
+        checks.append(CheckResult("reminder_messages", ok, "Kiểm tra nội dung lời nhắc"))
     if expected.tool_calls_min:
         got = len(facts["tool_calls"])
         checks.append(CheckResult("tool_calls_min", got >= expected.tool_calls_min,

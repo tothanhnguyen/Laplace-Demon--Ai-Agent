@@ -90,6 +90,15 @@ def _create(user_id: int, due_at: int, message: str = "due") -> int:
         return reminder.id
 
 
+def test_unlinked_account_cannot_receive_scheduled_content(monkeypatch, tmp_path):
+    monkeypatch.setenv("LAPLACE_ACCOUNTS_DIR", str(tmp_path / "accounts"))
+    now = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    _create(_user(701), epoch_utc(now), "Private appointment")
+    bot = _Bot()
+    assert asyncio.run(dispatch_due(bot, Settings(_env_file=None), now_utc=now)) == 0
+    assert bot.sent == []
+
+
 class _Bot:
     def __init__(self, error: BaseException | None = None, message_id: int = 321) -> None:
         self.error = error

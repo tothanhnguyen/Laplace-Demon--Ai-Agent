@@ -45,6 +45,16 @@ def _compute_cost(
     )
 
 
+def _token_quota(headers: Mapping[str, str]) -> tuple[int, int] | None:
+    """Only record a complete provider-reported window, never infer it from spend."""
+    limit = headers.get("x-ratelimit-limit-tokens", "")
+    remaining = headers.get("x-ratelimit-remaining-tokens", "")
+    if not all(re.fullmatch(r"[0-9]{1,18}", n) for n in (limit, remaining)):
+        return None
+    total, left = int(limit), int(remaining)
+    return (total, left) if total and left <= total else None
+
+
 def _format_rejected(error: Exception) -> bool:
     """Fallback only for a rejection naming response_format, never output caps."""
     body = getattr(error, "body", None)
@@ -77,8 +87,8 @@ class OpenAIProvider:
     """Synchronous boundary backed by cancellable async SDK I/O.
 
     A client lives on one asyncio.run loop and is closed before that loop exits.
-    SDK retries are disabled: only the existing five 429 retries and one relevant
-    response-format fallback are available, each with its own reservation.
+    SDK retries are disabled. Each retry needs a fresh reservation; an HTTP
+    failure without usage keeps its original charge even after recovery.
     """
 
     def __init__(
@@ -160,7 +170,14 @@ class OpenAIProvider:
         options: CallOptions,
         json_schema: dict[str, Any] | None,
     ) -> LLMResult:
-        from openai import APITimeoutError, AsyncOpenAI, BadRequestError, RateLimitError
+        from openai import (
+            APIConnectionError,
+            APIStatusError,
+            APITimeoutError,
+            AsyncOpenAI,
+            BadRequestError,
+            RateLimitError,
+        )
 
         msgs = list(messages)
         payload: dict[str, Any] = {
@@ -185,6 +202,7 @@ class OpenAIProvider:
         group_id = str(uuid4())
         attempt_ids: list[int] = []
         rate_limit_retries = 0
+        retried_transient = False
         client = AsyncOpenAI(
             api_key=self._api_key, base_url=self._base_url, max_retries=0
         )
@@ -206,6 +224,7 @@ class OpenAIProvider:
                 attempt_ids.append(attempt_id)
                 attempt_started = time.monotonic()
                 response = None
+                quota = None
                 failure: Exception | None = None
                 outcome = "success"
                 try:
@@ -214,7 +233,9 @@ class OpenAIProvider:
                     if timeout <= 0:
                         raise BudgetStop("time_limit")
                     async with asyncio.timeout(timeout):
-                        response = await client.chat.completions.create(**payload)
+                        raw = await client.chat.completions.with_raw_response.create(**payload)
+                        quota = _token_quota(raw.headers)
+                        response = raw.parse()
                 except RateLimitError as error:
                     failure, outcome = error, "rate_limit"
                 except BadRequestError as error:
@@ -226,6 +247,16 @@ class OpenAIProvider:
                     )
                 except (TimeoutError, APITimeoutError) as error:
                     failure, outcome = error, "timeout"
+                except APIStatusError as error:
+                    failure = error
+                    code = error.status_code
+                    transient = code in {502, 503, 504} or (self.name == "gemini" and code == 500)
+                    outcome = (
+                        "transient" if transient and not retried_transient else f"http_{code}"
+                    )
+                except APIConnectionError as error:
+                    failure = error
+                    outcome = "connection_error" if retried_transient else "transient"
                 except BudgetStop:
                     self._finish(
                         options, attempt_id, returned_model=None, prompt_tokens=None,
@@ -235,7 +266,7 @@ class OpenAIProvider:
                     )
                     raise
                 except Exception as error:
-                    failure, outcome = error, "error"
+                    failure, outcome = error, "provider_error"
 
                 latency_ms = int((time.monotonic() - attempt_started) * 1000)
                 if failure is not None:
@@ -253,6 +284,11 @@ class OpenAIProvider:
                         completion_tokens=None, latency_ms=latency_ms, outcome=outcome,
                     )
                     options.check()
+                    if outcome == "transient":
+                        # Retry model inference only. Never replay the tool or user turn.
+                        retried_transient = True
+                        await self._backoff(options, 1.0)
+                        continue
                     if outcome == "format_rejected":
                         payload.pop("response_format")
                         continue
@@ -261,7 +297,9 @@ class OpenAIProvider:
                         rate_limit_retries += 1
                         await self._backoff(options, delay)
                         continue
-                    raise BudgetStop("budget_unavailable") from None
+                    raise BudgetStop(
+                        "provider_rate_limit" if outcome == "rate_limit" else "provider_error"
+                    ) from None
 
                 usage = getattr(response, "usage", None)
                 prompt_tokens = getattr(usage, "prompt_tokens", None)
@@ -276,7 +314,7 @@ class OpenAIProvider:
                     completion_tokens=(
                         completion_tokens if _valid_tokens(completion_tokens) else None
                     ),
-                    latency_ms=latency_ms, outcome="success",
+                    latency_ms=latency_ms, outcome="success", token_quota=quota,
                 )
                 options.check()
                 if not usage_known or returned_model not in self._pricing:

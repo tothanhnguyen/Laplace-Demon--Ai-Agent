@@ -8,6 +8,7 @@ from laplace.llm.base import MissingAPIKeyError, get_provider, resolve_provider_
 from laplace.llm.mock import MockLLM
 from laplace.llm.openai_provider import OpenAIProvider
 from laplace.llm.presets import PRESETS, mask_key, missing_key_message
+from laplace.settings_store import SettingsStore
 
 
 def _settings(monkeypatch, **values) -> None:
@@ -50,3 +51,41 @@ def test_mask_key_and_missing_message_never_expose_secret() -> None:
     preset = next(iter(PRESETS.values()))
     text = missing_key_message(preset)
     assert preset.key_url in text and preset.env_key in text
+
+
+def test_factory_pins_one_agent_revision_and_reloads_next_turn(tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    monkeypatch.setenv("LAPLACE_AI_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "agent.env").write_text(
+        "LAPLACE_LLM_PROVIDER=gemini\n"
+        "LAPLACE_LLM_MODEL=gemini-2.5-flash\n"
+        "LAPLACE_GEMINI_API_KEY=initial-test-key\n"
+    )
+    base = Settings()
+    first = base.for_agent()
+    store = SettingsStore.for_agent(tmp_path)
+    store.save_llm(
+        revision=store.snapshot()["revision"], provider="openai", model="gpt-4o",
+        api_key="replacement-test-key", max_completion_tokens=512,
+    )
+    pinned = get_provider(settings=first)
+    assert (pinned.name, pinned.model, pinned._api_key) == (
+        "gemini", "gemini-2.5-flash", "initial-test-key",
+    )
+    assert first.llm_max_completion_tokens == 2048
+    current = get_provider()
+    assert (current.name, current.model, current._api_key) == (
+        "openai", "gpt-4o", "replacement-test-key",
+    )
+    assert base.for_agent().llm_max_completion_tokens == 512
+    store.save_llm(
+        revision=store.snapshot()["revision"], provider="mock", model="", api_key="",
+    )
+    assert isinstance(get_provider(), MockLLM)
+    assert base.for_agent().llm_max_completion_tokens == 512
+
+
+def test_agent_settings_are_opt_in() -> None:
+    settings = Settings(_env_file=None, llm_provider="mock", llm_max_completion_tokens=42)
+    assert settings.for_agent() is settings
+    assert isinstance(get_provider(settings=settings), MockLLM)

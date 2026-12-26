@@ -1,7 +1,247 @@
 {% extends "base.html" %}{% block title %}Đánh giá{% endblock %}
+{% from "_ui.html" import badge, empty, icon %}
+{% block head %}
+{% if interactive %}
+<style>
+.eval-panel { overflow-wrap:anywhere; }
+.eval-panel .panel-head { flex-wrap:wrap; }
+.eval-controls { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:end; gap:12px 18px; }
+.eval-controls .field { max-width:none; }
+.eval-modes { grid-column:1 / -1; min-width:0; margin:0; padding:0; border:0; }
+.eval-modes legend { padding:0; font-size:.83rem; font-weight:650; }
+.eval-modes label, .eval-consent:not([hidden]) { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer; }
+.eval-modes input, .eval-consent input { flex:none; width:20px; height:20px; min-height:0; margin:0; }
+.eval-modes summary { min-height:44px; padding-block:10px; }
+.eval-modes details { padding-inline:14px; background:var(--soft); border-radius:var(--radius); }
+.eval-modes ul { margin:6px 0 0; padding:0 0 12px 18px; }
+.eval-hint { font-size:.88rem; }
+.eval-note { padding:12px 16px; background:var(--soft); border-left:3px solid var(--ink); overflow-wrap:anywhere; }
+.eval-progress { display:block; width:100%; height:12px; margin:10px 0; }
+.eval-compare td { vertical-align:middle; }
+.eval-compare progress { display:block; width:100%; height:8px; margin-top:4px; }
+.eval-compare a { display:inline-flex; gap:4px; align-items:center; min-height:44px; }
+.eval-compare .badge { white-space:nowrap; }
+@media (max-width:600px) {
+  .eval-controls { grid-template-columns:minmax(0, 1fr); }
+}
+</style>
+{% endif %}
+{% endblock %}
 {% block content %}
-<h1>Các lần đánh giá</h1>
-<table><thead><tr><th>Run</th><th>Chế độ</th><th>Model</th><th>Bắt đầu (UTC)</th><th>Kết thúc</th><th>Đạt / tổng</th></tr></thead><tbody>
-{% for r in runs %}<tr><td><a href="/evals/{{ r.run_id }}">{{ r.run_id }}</a></td><td>{{ r.provider_mode }}</td><td>{{ r.model|safe_text }}</td><td>{{ r.started_at|fmt_dt }}</td><td>{{ r.finished_at|fmt_dt }}</td><td>{{ r.passed }} / {{ r.total }}</td></tr>
-{% else %}<tr><td colspan="6" class="muted">Chưa có lần đánh giá nào trong DB này. Chạy <code>python -m laplace.evals</code>.</td></tr>{% endfor %}</tbody></table>
+<header class="page-head">
+  <div>
+    <h1>Đánh giá</h1>
+    {% if interactive %}
+    <p>Chọn bộ đánh giá và mô hình. Các tình huống dùng dữ liệu web cố định, không gửi tin nhắn Telegram.</p>
+    {% else %}
+    <p>Xem kết quả các lần chạy bộ đánh giá, rồi mở từng lần để tra cứu tình huống đạt và chưa đạt.</p>
+    {% endif %}
+  </div>
+</header>
+<div class="stack">
+{% if interactive %}
+{% set running = progress.state == 'running' %}
+{% set token_run = progress.mode == 'tokens' %}
+{% set benchmark_total = benchmark_count * 3 * benchmark_repeats %}
+{% set model_name = 'Mô phỏng' if progress.model == 'mock' else progress.model|safe_text %}
+{% if notice %}<p class="eval-note" role="alert">{{ notice|safe_text }}</p>{% endif %}
+<section class="panel eval-panel" aria-labelledby="eval-heading">
+  {% if running %}
+  <div class="panel-head">
+    <h2 id="eval-heading">{{ 'Đang so sánh token' if token_run else 'Đang đánh giá' }} · {{ model_name }}</h2>
+    {{ badge('running') }}
+  </div>
+  <div class="panel-body">
+    <div role="status" aria-atomic="true">
+      <p class="num"><strong id="eval-completed">{{ progress.completed }}</strong> / {{ progress.total }} {{ 'lượt đã chạy' if token_run else 'tình huống đã chạy' }} · <strong id="eval-passed">{{ progress.passed }}</strong> đạt</p>
+      <progress class="eval-progress" id="eval-progress" data-run="{{ progress.run_id }}" aria-label="Tiến độ đánh giá" value="{{ progress.completed }}" max="{{ progress.total or (benchmark_total if token_run else count) }}"></progress>
+      <p class="muted" id="eval-current">{{ progress.current|safe_text or 'Đang chuẩn bị…' }}</p>
+    </div>
+    {% if token_run and progress.model == 'mock' %}
+    <p class="eval-hint">Mô phỏng chỉ kiểm tra quy trình, không đo token hay độ chính xác của AI.</p>
+    {% endif %}
+    <p id="eval-offline" role="alert" hidden>Chưa cập nhật được tiến độ. <a href="/evals">Tải lại trang</a></p>
+    <noscript><a href="/evals">Cập nhật tiến độ</a></noscript>
+  </div>
+  {% else %}
+  <div class="panel-head">
+    <h2 id="eval-heading">Đánh giá mới</h2>
+  </div>
+  <form class="panel-body eval-controls" method="post" action="/evals/start" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ request.state.logout_csrf }}">
+    <fieldset class="eval-modes">
+      <legend>Loại đánh giá</legend>
+      <label>
+        <input type="radio" name="mode" value="standard" checked>
+        <span><strong>Đánh giá tiêu chuẩn</strong> · {{ count }} tình huống, gồm cả lịch cá nhân</span>
+      </label>
+      <label>
+        <input type="radio" name="mode" value="tokens">
+        <span><strong>So sánh tối ưu token</strong> · <span class="num">{{ benchmark_count }} tình huống × 3 chiến lược × {{ benchmark_repeats }} vòng = {{ benchmark_total }} lượt</span></span>
+      </label>
+      <details class="eval-hint">
+        <summary>Cách so sánh ba chiến lược</summary>
+        <p>Mỗi vòng dùng cùng mô hình và bộ tình huống, bao gồm bài nhớ lại lịch sử dài, không gồm bài kiểm tra lịch cá nhân. Thứ tự chạy luân phiên giữa các vòng.</p>
+        <ul>
+          <li><strong>Baseline:</strong> toàn bộ lịch sử và định nghĩa của tất cả công cụ.</li>
+          <li><strong>Sliding Window:</strong> tối đa 9 tin nhắn trước và tin hiện tại, vẫn gửi định nghĩa của tất cả công cụ.</li>
+          <li><strong>Laplace Optimized:</strong> giới hạn ngữ cảnh như khi vận hành, dùng tóm tắt, thẻ tác vụ và chọn công cụ theo yêu cầu.</li>
+        </ul>
+      </details>
+    </fieldset>
+    <div>
+      <label class="field">Mô hình
+        <select id="eval-model" name="model" required>
+          {% for id, name in choices.items() %}
+          <option value="{{ id }}"{% if id == 'mock' %} selected{% endif %}>{{ name|safe_text }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% if more_models %}
+      <a class="eval-hint" href="/evals?discover=true">Tải thêm mô hình ChatGPT</a>
+      {% endif %}
+      <p class="muted eval-hint">Mô phỏng dùng câu trả lời có sẵn để kiểm tra quy trình, không đo token hay độ chính xác của AI.</p>
+      <label class="eval-consent eval-hint">
+        <input type="checkbox" name="confirm" value="yes">
+        Tôi đồng ý dùng hạn mức hoặc trả phí cho toàn bộ lượt chạy đã chọn. Mỗi lượt có thể gọi mô hình thật nhiều lần.
+      </label>
+    </div>
+    <button type="submit">{{ icon('evals') }} Bắt đầu đánh giá</button>
+  </form>
+  {% if progress.state == 'failed' %}
+  <p class="eval-note" role="alert"><strong>{{ 'So sánh token' if token_run else 'Đánh giá' }} thất bại · {{ model_name }}</strong><br>{{ progress.error|safe_text }}</p>
+  {% elif progress.state == 'done' %}
+  <p class="record num" role="status">
+    <strong>{% if token_run %}So sánh token · {% endif %}{{ model_name }}</strong> đã hoàn thành · {{ progress.passed }} / {{ progress.total }} {{ 'lượt ' if token_run else '' }}đạt ·
+    <a href="/evals/{{ progress.run_id }}">Xem kết quả</a>
+  </p>
+  {% endif %}
+  {% endif %}
+</section>
+<section class="panel eval-panel" aria-labelledby="comparison">
+  <div class="panel-head">
+    <div>
+      <h2 id="comparison">So sánh mô hình</h2>
+      <p class="muted eval-hint">Lần đánh giá tiêu chuẩn gần nhất của mỗi mô hình, không tính các bài kiểm tra lịch không dùng AI và các lần so sánh token.</p>
+    </div>
+  </div>
+  {% if comparison %}
+  <div class="scroll-table" tabindex="0" role="region" aria-labelledby="comparison">
+    <table class="eval-compare" aria-labelledby="comparison">
+      <thead>
+        <tr>
+          <th class="wide-cell" scope="col">Mô hình</th>
+          <th scope="col">Chế độ</th>
+          <th class="num" scope="col">Đạt / tổng</th>
+          <th class="num" scope="col">Tỷ lệ đạt</th>
+          <th class="num" scope="col">TB / tình huống (ms)</th>
+          <th class="num" scope="col">Chi phí ghi nhận (USD)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in comparison %}
+        <tr>
+          <th scope="row"><a href="/evals/{{ row.run_id }}">{{ row.model|safe_text }}{{ icon('right') }}</a></th>
+          <td>{{ badge(row.provider_mode) }}</td>
+          <td class="num">{{ row.passed }} / {{ row.total }}</td>
+          <td class="num">
+            {% if row.total %}
+            <strong>{{ '%.1f'|format(100 * row.passed / row.total) }}%</strong>
+            <progress aria-hidden="true" max="{{ row.total }}" value="{{ row.passed }}"></progress>
+            {% else %}—{% endif %}
+          </td>
+          <td class="num">{{ '%.0f'|format(row.avg_ms) }}</td>
+          <td class="num">{{ '%.6f'|format(row.cost_usd) if row.cost_usd is not none else 'Chưa rõ' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="record muted eval-hint">Mô phỏng dùng câu trả lời có sẵn, không đo năng lực mô hình thật. Chi phí chỉ tính phần đã biết.</p>
+  {% else %}
+  <p class="panel-body muted">Kết quả sẽ xuất hiện ở đây sau khi chạy xong bộ đánh giá tiêu chuẩn.</p>
+  {% endif %}
+</section>
+{% endif %}
+<section class="panel" aria-labelledby="run-list">
+  <div class="panel-head">
+    <h2 id="run-list">Lịch sử đánh giá</h2>
+    <span class="count num">{{ runs|length }} lần chạy</span>
+  </div>
+  {% if runs %}
+  <ul class="task-list" role="list">
+    {% for r in runs %}
+    <li class="task-row">
+      <div>
+        <a class="task-link" href="/evals/{{ r.run_id }}">
+          {% if interactive %}{% if r.mode == 'tokens' %}So sánh token · {% endif %}{{ 'Kiểm tra mô phỏng' if r.provider_mode == 'mock' else r.model|safe_text }}
+          {% else %}{{ r.run_id|safe_text }}{% endif %}{{ icon('right') }}
+        </a>
+        <div class="task-meta">
+          {% if r.model and not interactive %}<span class="mono">{{ r.model|safe_text }}</span>{% endif %}
+          <span>Bắt đầu {{ r.started_at|fmt_dt }} UTC</span>
+          {% if r.finished_at %}<span>Kết thúc {{ r.finished_at|fmt_dt }} UTC</span>{% endif %}
+        </div>
+      </div>
+      <div class="badges task-states">{{ badge(r.provider_mode) }} <strong class="num">{{ r.passed }} / {{ r.total }} {% if interactive and r.mode == 'tokens' %}lượt {% endif %}đạt</strong></div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif interactive %}
+  <p class="panel-body muted">Chưa có lần đánh giá nào.</p>
+  {% else %}
+  {% call empty('evals', 'Chưa có lần đánh giá nào', 'Trang này hiển thị kết quả trong cơ sở dữ liệu mà dashboard đang mở.') %}
+    <p class="muted">Chạy <code>python -m laplace.evals --provider mock</code>, rồi mở dashboard với DB của lần chạy.</p>
+  {% endcall %}
+  {% endif %}
+</section>
+</div>
+{% if interactive %}
+<script id="eval-controls">
+(() => {
+  const model = document.getElementById('eval-model');
+  if (model) {
+    const confirm = model.form.elements.confirm;
+    const submit = model.form.querySelector('button');
+    function updateModel() {
+      const paid = model.value !== 'mock';
+      confirm.checked = false;
+      confirm.required = paid;
+      confirm.disabled = !paid;
+      confirm.closest('label').hidden = !paid;
+      submit.disabled = false;
+    }
+    model.addEventListener('change', updateModel);
+    model.form.querySelector('.eval-modes').addEventListener('change', updateModel);
+    window.addEventListener('pageshow', updateModel);
+    model.form.addEventListener('submit', () => { submit.disabled = true; });
+    updateModel();
+    return;
+  }
+
+  const bar = document.getElementById('eval-progress');
+  const offline = document.getElementById('eval-offline');
+  async function refresh() {
+    try {
+      const response = await fetch('/evals/status', {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const status = await response.json();
+      if (status.state !== 'running' || status.run_id !== bar.dataset.run) {
+        window.location.replace('/evals');
+        return;
+      }
+      offline.hidden = true;
+      bar.value = status.completed;
+      document.getElementById('eval-completed').textContent = status.completed;
+      document.getElementById('eval-passed').textContent = status.passed;
+      document.getElementById('eval-current').textContent = status.current || 'Đang chuẩn bị…';
+    } catch {
+      offline.hidden = false;
+    }
+    window.setTimeout(refresh, 1500);
+  }
+  window.setTimeout(refresh, 1000);
+})();
+</script>
+{% endif %}
 {% endblock %}

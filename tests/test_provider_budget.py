@@ -81,6 +81,8 @@ class _Endpoint:
                     self.send_response(reply.get("status", 200))
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
+                    for name, value in reply.get("headers", {}).items():
+                        self.send_header(name, value)
                     self.end_headers()
                     drip = reply.get("drip", 0)
                     if drip:
@@ -385,6 +387,45 @@ def test_no_hidden_retry_or_uncapped_fallback_on_unrelated_backend_error(endpoin
     assert row.accounting_status == "unknown" and row.budget_charge_usd > 0
     with pytest.raises(BudgetStop):
         budget.check()
+
+
+def test_gemini_transient_retry_reserves_again_and_keeps_first_charge(endpoint):
+    model = "gemini-3.5-flash-lite"
+    server = endpoint([
+        {"status": 503, "body": {"error": {"message": "busy"}}},
+        {"body": _response(model), "headers": {
+            "x-ratelimit-limit-tokens": "5000", "x-ratelimit-remaining-tokens": "1200",
+        }},
+    ])
+    budget, options = _budget()
+    result = _provider(server, name="gemini", model=model).complete(MESSAGES, options=options)
+    first, last = _rows()
+    assert first.call_group_id == last.call_group_id
+    assert first.accounting_status == "unknown" and first.budget_charge_usd > 0
+    assert last.accounting_status == "settled" and result.content == '{"answer":"ok"}'
+    assert float(budget.budget_charge_usd) == pytest.approx(first.budget_charge_usd + last.cost_usd)
+    assert json.loads(last.accounting_detail)["tokens_remaining"] == 1200
+    assert [s for s, _ in server.reserved_at_send] == ["reserved", "reserved"]
+
+
+def test_persistent_service_failure_is_not_a_budget_failure(endpoint):
+    server = endpoint([{"status": 503, "body": {"error": {"message": "busy"}}}] * 2)
+    budget, options = _budget()
+    with pytest.raises(BudgetStop) as stopped:
+        _provider(server).complete(MESSAGES, options=options)
+    assert stopped.value.reason == "provider_error"
+    assert budget.physical_attempts == budget.unknown_attempts == 2
+    assert json.loads(_rows()[-1].accounting_detail)["outcome"] == "http_503"
+
+
+def test_retry_cannot_exceed_cost_cap(endpoint):
+    server = endpoint([{"status": 502, "body": {"error": {"message": "busy"}}}])
+    payload = {"model": "gpt-4o-mini", "messages": MESSAGES, "max_tokens": 128}
+    budget, options = _budget(max_cost_per_task=_reservation(payload))
+    with pytest.raises(BudgetStop) as stopped:
+        _provider(server).complete(MESSAGES, options=options)
+    assert stopped.value.reason == "cost_limit"
+    assert len(server.requests) == budget.physical_attempts == 1
 
 
 def test_durable_reservation_failure_never_sends_http(endpoint, monkeypatch):

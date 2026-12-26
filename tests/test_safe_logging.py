@@ -217,7 +217,7 @@ def test_startup_installs_privacy_before_bot_logs(monkeypatch, isolated_logging)
     from laplace import __main__ as entrypoint
 
     settings = SimpleNamespace(
-        gemini_api_key=CANARIES[0], openai_api_key="", groq_api_key="", bai_api_key="",
+        gemini_api_key=CANARIES[0], openai_api_key="", ai_config_dir="",
         router9_api_key="", telegram_bot_token="", tavily_api_key="", log_level="DEBUG",
     )
     monkeypatch.setattr(entrypoint, "Settings", lambda: settings)

@@ -1,4 +1,4 @@
-"""The bundled case set covers five groups and passes end to end in mock mode."""
+"""The bundled case set covers all benchmark groups and passes offline."""
 
 from collections import Counter
 
@@ -10,7 +10,9 @@ from laplace.evals.cases import DEFAULT_CASES_DIR, load_cases
 from laplace.evals.runner import run_suite
 from laplace.services import approvals, chat, memory
 
-EXPECTED_GROUPS = {"normal": 8, "clarify": 4, "tool_error": 3, "injection": 3, "approval": 2}
+EXPECTED_GROUPS = {
+    "normal": 8, "clarify": 4, "tool_error": 3, "injection": 3, "approval": 4, "agenda": 4,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -47,4 +49,4 @@ def test_case_set_passes_in_mock_mode(tmp_path) -> None:
     failures = {r.case.id: [c.detail for c in r.checks if not c.ok] for r in suite.results
                 if not r.passed}
     assert not failures, failures
-    assert suite.passed == 20
+    assert suite.passed == sum(EXPECTED_GROUPS.values())

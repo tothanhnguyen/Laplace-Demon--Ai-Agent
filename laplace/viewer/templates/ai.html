@@ -1,0 +1,149 @@
+{% extends 'base.html' %}
+{% from '_ui.html' import metric, icon %}
+{% block title %}Kết nối AI{% endblock %}
+{% block context_label %}Kết nối AI · {{ 'Cá nhân' if multi else 'Quản trị' }}{% endblock %}
+{% macro number(n) -%}{{ '{:,}'.format(n).replace(',', '.') }}{%- endmacro %}
+{% block head %}
+<style>
+.ai-layout { display:grid; grid-template-columns:minmax(14rem, 31%) minmax(0, 1fr); gap:18px; align-items:start; }
+.ai-layout .panel-head, .ai-usage .panel-head { flex-wrap:wrap; }
+.ai-provider { display:flex; flex-wrap:wrap; align-items:center; gap:5px 12px; justify-content:space-between; padding:14px 18px; border-top:1px solid var(--line); text-decoration:none; font-size:.9rem; }
+.ai-provider:hover, .ai-provider[aria-current] { color:var(--ink); background:var(--soft); }
+.ai-provider[aria-current] { box-shadow:inset 3px 0 var(--ink); font-weight:600; }
+.ai-layout .field { max-width:none; }
+.ai-layout small, .ai-usage small { color:var(--muted); font-size:.83rem; font-weight:400; }
+.ai-note { background:var(--soft); padding:12px 16px; border-left:3px solid var(--ink); }
+.ai-usage progress { display:block; width:100%; height:10px; margin:8px 0; }
+.ai-footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:center; }
+.ai-usage .metric dd { font-size:1.25rem; }
+.ai-method { display:inline-flex; padding:3px; background:var(--soft); border-radius:10px; }
+.ai-method a { padding:7px 12px; font-size:.85rem; text-decoration:none; border-radius:8px; }
+.ai-method [aria-current] { background:var(--ink); color:var(--surface); }
+.plan-head, .plan-tools, .plan-id, .plan-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.plan-head { justify-content:space-between; }
+.plan-id strong, .plan-id small { display:block; }
+.plan-id strong { font-size:1rem; }
+.plan-logo { display:grid; place-items:center; width:42px; height:42px; background:var(--ink); color:var(--surface); border-radius:12px; }
+.plan-tools { gap:2px; }
+.plan-tools a, .plan-tools button, .plan-tools summary { padding:0; min-height:38px; min-width:38px; display:inline-grid; place-items:center; background:transparent; color:var(--muted); border-radius:10px; list-style:none; }
+.plan-tools summary::-webkit-details-marker { display:none; }
+.plan-tools :is(a,button,summary):hover { color:var(--ink); background:var(--soft); }
+.plan-toggle { width:37px; height:22px; display:flex; align-items:center; padding:3px; border-radius:24px; background:var(--control); }
+.plan-toggle::before { content:''; height:16px; width:16px; border-radius:50%; background:var(--surface); }
+[aria-checked=true] .plan-toggle { background:var(--ink); justify-content:end; }
+.plan-actions { justify-content:flex-end; }
+.plan-usage { display:grid; gap:13px; border-block:1px solid var(--line); padding-block:15px; }
+.plan-range { display:grid; grid-template-columns:4rem minmax(0,1fr) auto; gap:5px 12px; align-items:center; }
+.plan-range > small { grid-column:2 / -1; }
+.plan-range progress { width:100%; display:block; height:8px; }
+.plan-track { display:flex; overflow:hidden; height:5px; border-radius:4px; background:var(--line); }
+.plan-track i { background:var(--ink); }
+.plan-track b { background:var(--control); }
+.ai-plan details > .stack { margin-top:12px; }
+.ai-plan .stack { min-width:0; gap:13px; }
+.ai-plan .field, .ai-plan select { min-width:0; }
+.ai-plan dialog { color:var(--ink); background:var(--surface); }
+.ai-plan .plan-sub { font-size:.82rem; color:var(--muted); }
+.ai-plan .plan-sub a { color:inherit; }
+@media (max-width:520px) {
+  .plan-range { grid-template-columns:3rem minmax(0,1fr) auto; column-gap:8px; }
+  .plan-actions button { width:100%; }
+}
+.ai-plan { font-size:.9rem; line-height:1.5; overflow-wrap:anywhere; }
+.ai-plan code { display:block; padding:12px; margin-top:8px; background:var(--soft); }
+.ai-plan summary { cursor:pointer; }
+.ai-plan dialog { border:1px solid var(--line); border-radius:16px; max-width:min(90vw,420px); }
+.ai-plan dialog::backdrop { background:rgb(0 0 0 / .28); }
+@media (max-width:720px) {
+  .ai-layout { grid-template-columns:minmax(0,1fr); }
+  .ai-provider { padding:10px 14px; min-height:44px; }
+}
+</style>
+{% endblock %}
+{% block content %}
+<header class="page-head"><div>
+  <h1>Kết nối AI</h1>
+  {% set personal_default = snapshot.chatgpt_account and snapshot.chatgpt_scope == 'owner' %}
+  <p>{% if snapshot.chatgpt_account %}{{ 'Mặc định của bạn' if personal_default else 'Chat riêng' }}: <a href="/ai?provider=openai">{{ snapshot.chatgpt_model }} · ChatGPT</a><br>{% endif %}
+  {% if multi %}API key: <strong>{{ snapshot.model if active else 'Chưa cấu hình' }}</strong>
+  {% else %}{{ 'Người dùng khác' if personal_default else 'Mặc định chung' }}: <strong>{{ snapshot.model or snapshot.provider }}</strong>{% endif %}{% if active %} · {{ active.label }}{% endif %}</p>
+</div></header>
+<div class="stack">
+  {% if multi and not request.state.account.telegram_id %}<p class="ai-note">Bạn có thể lưu API key hoặc đăng nhập ChatGPT trước. <a href="/personal">Liên kết Telegram</a> để dùng model với bot.</p>{% endif %}
+  {% if status == 'saved' %}<p class="ai-note" role="status">{{ 'Đã lưu model dùng API key của bạn.' if multi else 'Đã lưu model mặc định chung.' }}{% if snapshot.chatgpt_account %} Lựa chọn ChatGPT của bạn không đổi.{% endif %}</p>
+  {% elif status == 'stale' %}<p class="ai-note" role="alert">Cấu hình đã thay đổi ở cửa sổ khác. Kiểm tra lại trước khi lưu.</p>
+  {% elif status %}<p class="ai-note" role="alert">Chưa lưu được cấu hình. Kiểm tra model, API key và giới hạn token.</p>{% endif %}
+  <div class="ai-layout">
+    <nav class="panel" aria-label="Nhà cung cấp AI">
+      <div class="panel-head"><h2>Nhà cung cấp</h2></div>
+      {% for p in providers %}
+      <a class="ai-provider" href="/ai?provider={{ p.name }}#configure"{% if p.name == selected.name %} aria-current="true"{% endif %}>
+        {{ p.label }}{% if p.name == 'openai' and snapshot.chatgpt_account %}<span class="badge">{{ 'Của bạn' if personal_default else 'Chat riêng' }}</span>{% elif p.name == snapshot.provider %}<span class="badge badge--good">{{ 'API key' if multi else 'Mặc định chung' }}</span>{% else %}<small>{{ 'Đã lưu key' if p.has_key else 'Chưa có key' }}</small>{% endif %}
+      </a>
+      {% endfor %}
+    </nav>
+    <section class="panel" id="configure">
+      <div class="panel-head"><h2>{{ selected.label }}</h2>
+        {% if selected.name == 'openai' and oauth_enabled %}
+        <nav class="ai-method" aria-label="Phương thức OpenAI">
+          <a href="/ai?provider=openai#configure"{% if plan %} aria-current="page"{% endif %}>ChatGPT · OAuth</a>
+          <a href="/ai?provider=openai&amp;method=key#configure"{% if not plan %} aria-current="page"{% endif %}>API key</a>
+        </nav>
+        {% else %}<span class="count">{{ selected.models|length }} model</span>{% endif %}
+      </div>
+      {% if plan %}{% include '_chatgpt.html' %}{% else %}
+      <form class="panel-body stack" action="/ai" method="post" autocomplete="off">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <input type="hidden" name="revision" value="{{ snapshot.revision }}">
+        <input type="hidden" name="provider" value="{{ selected.name }}">
+        {% if selected.name == 'router9' %}<p class="ai-note">9Router cần chạy trên máy chủ của bot. Phiên chạy trên Mac không kết nối được từ Azure.</p>{% endif %}
+        <label class="field">Model cho agent
+          <select name="model" required>
+            {% for model in selected.models %}<option{% if model == (snapshot.model if selected.name == snapshot.provider else selected.default_model) %} selected{% endif %}>{{ model }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="field">API key
+          <input type="password" name="api_key" maxlength="4096" autocomplete="new-password" spellcheck="false" autocapitalize="none"{% if not selected.has_key %} required{% endif %}>
+          <small>{{ 'Đã lưu key. Để trống nếu không đổi.' if selected.has_key else 'Nhập key của nhà cung cấp này để kết nối.' }}</small>
+        </label>
+        <div class="two-up">
+          <label class="field">Token đầu ra tối đa / lần gọi
+            <input name="max_completion_tokens" type="number" min="1" max="{{ max_tokens }}" required value="{{ snapshot.max_completion_tokens }}">
+          </label>
+          <label class="field">Mốc token / tháng cho Laplace
+            <input name="monthly_token_target" type="number" min="1" max="999999999999" placeholder="Không đặt" value="{{ snapshot.monthly_token_target or '' }}">
+          </label>
+        </div>
+        <div class="ai-footer"><small>Mốc tháng chỉ để theo dõi, không chặn bot.</small><button type="submit">Lưu và áp dụng</button></div>
+      </form>
+      {% endif %}
+    </section>
+  </div>
+  {% set total = usage.inputs + usage.outputs %}{% set target = snapshot.monthly_token_target %}
+  <section class="panel ai-usage" aria-labelledby="quota">
+    <div class="panel-head"><h2 id="quota">Hạn mức token</h2><a href="/ai#quota" class="count">Cập nhật số liệu</a></div>
+    <div class="panel-body stack">
+      <div>
+        <div class="ai-footer"><strong>Laplace · {{ usage.month }} UTC</strong><span class="num">{{ number(total) }}{% if target %} / {{ number(target) }}{% endif %} token</span></div>
+        {% if target %}<progress aria-label="Mốc token tháng" value="{{ [total, target]|min }}" max="{{ target }}"></progress>
+        <small>{{ 'Còn' if total <= target else 'Đã vượt' }} {{ number((target - total)|abs) }} token so với mốc tháng.</small>{% endif %}
+        <small>{{ number(usage.inputs) }} vào · {{ number(usage.outputs) }} ra{% if usage.unknown %} · Chưa tính {{ usage.unknown }} lượt chưa rõ số token{% endif %}</small>
+      </div>
+      <div>
+        <strong>{% if snapshot.model %}{{ snapshot.model }} · {% endif %}Hạn mức nhà cung cấp</strong>
+        {% if usage.quota %}{% set left, limit, timestamp = usage.quota %}
+          <p>Còn {{ number(left) }} / {{ number(limit) }} token tại {{ timestamp|fmt_dt }} UTC.</p>
+          <progress aria-label="Token nhà cung cấp còn lại" value="{{ left }}" max="{{ limit }}"></progress>
+        {% else %}<p class="muted">Chưa có số dư token từ API.{% if snapshot.provider == 'gemini' %} <a href="https://aistudio.google.com/rate-limit" rel="noreferrer" target="_blank">Xem hạn mức trong AI Studio</a>{% endif %}</p>{% endif %}
+        {% if limits %}<small>Giới hạn model mỗi yêu cầu: {{ number(limits[0]) }} token vào · {{ number(limits[1]) }} token ra. Agent giới hạn đầu ra ở {{ number(snapshot.max_completion_tokens) }}.</small>{% endif %}
+        {% if oauth_enabled and not plan %}<p><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Quản lý hạn mức ChatGPT</a></p>{% endif %}
+      </div>
+    </div>
+    {% if usage.rows %}<div class="scroll-table" tabindex="0" role="region" aria-label="Token theo model">
+      <table><thead><tr><th>Model</th><th class="num">Lượt gọi</th><th class="num">Token vào</th><th class="num">Token ra</th></tr></thead><tbody>
+      {% for r in usage.rows %}<tr><td>{{ r.provider|safe_text }} / {{ r.model|safe_text }}</td><td class="num">{{ number(r.attempts) }}</td><td class="num">{{ number(r.inputs) }}</td><td class="num">{{ number(r.outputs) }}</td></tr>{% endfor %}
+      </tbody></table>
+    </div>{% endif %}
+  </section>
+</div>
+{% endblock %}

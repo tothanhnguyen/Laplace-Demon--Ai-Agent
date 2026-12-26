@@ -19,6 +19,7 @@ SAFE_STOP_REASONS = frozenset({
     "final_after_context_recovery", "schema_failure",
     "context_overflow", "execution_error", "effect_incomplete", "cancelled", "step_limit",
     "time_limit", "cost_limit", "budget_unavailable", "repeated_error", "awaiting_approval",
+    "provider_error", "provider_rate_limit", "chatgpt_auth", "chatgpt_limit", "output_limit",
     "approval_invalid", "approval_invalidated", "approval_failed", "approval_cancelled",
     "required_context_too_large", "param_error", "permission_required", "service_error",
     "restart_interrupted",

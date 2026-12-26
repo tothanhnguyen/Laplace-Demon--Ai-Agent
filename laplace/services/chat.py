@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from laplace import repo
+from laplace.accounts import configured, current_account
 from laplace.config import Settings
 from laplace.context import (
     DOCUMENT_TOOL_OBSERVATION_MAX_CHARS,
@@ -55,6 +56,7 @@ from laplace.services.memory import (
     paused_token,
     release_turn,
 )
+from laplace.settings_store import SettingsStoreError
 from laplace.tools.base import (
     ApprovalRequired,
     ToolContext,
@@ -77,6 +79,10 @@ SPRINT3_TAIL_MESSAGES = 32
 ContextStrategy = Literal["full", "window10", "sprint3"]
 Transport = Literal["telegram", "cli"]
 ContextObserver = Callable[[dict[str, Any]], None]
+_AI_REQUIRED = (
+    "Chưa có model AI dùng được cho cuộc trò chuyện này. "
+    "Mở mục Kết nối AI trên Laplace để lưu API key hoặc bật ChatGPT cho Telegram của bạn."
+)
 
 
 _REMINDER_DIRECTIVES = {
@@ -887,6 +893,7 @@ class TurnState:
     budget: TurnBudget
     attempt_recorder: AttemptRecorder
     recorder: _TurnRecorder
+    personal_provider: LLMProvider | None = field(default=None, repr=False)
     task_id: int | None = None
     step_index: int = 0
     history_groups: list[MessageGroup] = field(default_factory=list)
@@ -1090,8 +1097,18 @@ def resume_approved(
             state.attachments.reclaim_from_checkpoint(token)
             state.approval_id = record.id
             state.approval_token = record.token
+        if provider is None and configured():
+            try:
+                provider = _agent_provider(
+                    Settings().for_agent(), state.telegram_user_id, state.transport,
+                    state.is_private_chat, state.chat_id,
+                )
+            except SettingsStoreError:
+                _terminate_active_approval(state, "failed")
+                return ChatReply(_AI_REQUIRED)
         return _run_turn(
-            state, lease=lease, provider=provider or get_provider(), progress=progress
+            state, lease=lease, provider=provider or state.personal_provider or get_provider(),
+            progress=progress,
         )
     except Exception:
         if state is not None:
@@ -1135,6 +1152,38 @@ def _runtime_facts(state: TurnState, final_only_reason: str | None = None) -> di
     return facts
 
 
+def _agent_provider(settings: Settings, telegram_user_id: int, transport: Transport,
+                    is_private_chat: bool, chat_id: int | None) -> LLMProvider:
+    if configured():
+        account = current_account()
+        if (not account or not account.active or account.disabled or transport != "telegram"
+                or account.telegram_id != telegram_user_id or telegram_user_id <= 0
+                or not is_private_chat or chat_id not in (None, telegram_user_id)):
+            raise SettingsStoreError("invalid")
+    owner_default = settings.chatgpt_scope == "owner"
+    telegram = (
+        transport == "telegram" and telegram_user_id == settings.chatgpt_owner
+        and telegram_user_id > 0 and (
+            (is_private_chat and chat_id in (None, telegram_user_id))
+            or (owner_default and not is_private_chat and chat_id is not None and chat_id < 0)
+        )
+    )
+    # Only the local --chat entrypoint owns CLI identity 0. Never infer it from text.
+    cli = owner_default and transport == "cli" and telegram_user_id == 0
+    if settings.chatgpt_account and (telegram or cli):
+        from laplace.llm.chatgpt_auth import ChatGPTStore
+        from laplace.llm.chatgpt_provider import ChatGPTProvider
+
+        if not settings.chatgpt_dir:
+            raise BudgetStop("chatgpt_auth")
+        return ChatGPTProvider(
+            ChatGPTStore(settings.chatgpt_dir), settings.chatgpt_account, settings.chatgpt_model,
+        )
+    if not settings.llm_provider:
+        raise SettingsStoreError("invalid")
+    return get_provider(settings=settings)
+
+
 def _handle_message(
     telegram_user_id: int,
     username: str | None,
@@ -1142,7 +1191,7 @@ def _handle_message(
     progress: Callable[[str], None] | None,
     *,
     lease: TurnLease,
-    provider: LLMProvider,
+    provider: LLMProvider | None,
     context_strategy: ContextStrategy,
     context_observer: ContextObserver | None,
     transport: Transport = "telegram",
@@ -1154,6 +1203,19 @@ def _handle_message(
     """Initialize one request once; resumed turns use the same state and loop."""
     load_builtin_tools()
     settings = Settings()
+    if provider is None:
+        if configured() or settings.ai_config_dir:
+            try:
+                settings = settings.for_agent()
+                provider = _agent_provider(
+                    settings, telegram_user_id, transport, is_private_chat, chat_id,
+                )
+            except SettingsStoreError:
+                if not configured():
+                    raise
+                return ChatReply(_AI_REQUIRED)
+        else:
+            provider = get_provider()
     budget = TurnBudget(settings, cancel_check=lambda: cancel_requested(telegram_user_id))
     with session_scope(timeout_seconds=budget.remaining_seconds()) as session:
         user = repo.get_or_create_user(session, telegram_user_id, username)
@@ -1184,9 +1246,17 @@ def _handle_message(
         budget=budget,
         attempt_recorder=attempt_recorder,
         recorder=_TurnRecorder(budget),
+        personal_provider=provider if provider.name == "chatgpt" and not configured() else None,
     )
     try:
         budget.check()
+        # History is keyed by sender, not by group. Never project private turns,
+        # summaries or tool results into a public response.
+        if transport == "telegram" and not is_private_chat:
+            return _run_turn(
+                state, lease=lease, provider=provider, progress=progress,
+                context_observer=context_observer,
+            )
         if state.context_strategy == "sprint3":
             _maybe_compact(
                 provider=provider,
@@ -1326,7 +1396,10 @@ def _run_turn(
                         max_chars=state.context_max_chars,
                         # A final-only decision must not see tools it cannot call.
                         include_tools=final_only_reason is None,
-                        tool_names=_offered_tools(state),
+                        # The two control strategies measure the unfiltered tool catalog.
+                        tool_names=(
+                            _offered_tools(state) if state.context_strategy == "sprint3" else None
+                        ),
                     )
 
                 def options_for_call(purpose: str) -> CallOptions:
@@ -2037,7 +2110,7 @@ def _run_reserved_message(
             text,
             progress,
             lease=lease,
-            provider=provider or get_provider(),
+            provider=provider,
             context_strategy=context_strategy,
             context_observer=context_observer,
             transport=transport,

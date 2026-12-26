@@ -2,7 +2,14 @@
 
 import pytest
 
-from laplace.evals.cases import DEFAULT_CASES_DIR, CaseLoadError, EvalCase, load_case, load_cases
+from laplace.evals.cases import (
+    DEFAULT_CASES_DIR,
+    GROUPS,
+    CaseLoadError,
+    EvalCase,
+    load_case,
+    load_cases,
+)
 
 MINIMAL = {
     "id": "n01-x", "group": "normal", "description": "d", "input": {"text": "hi"},
@@ -55,5 +62,4 @@ def test_loader_reports_file_duplicates_and_missing_attachments(tmp_path) -> Non
 
 def test_bundled_cases_load() -> None:
     cases = load_cases(DEFAULT_CASES_DIR)
-    assert cases and all(case.group in ("normal", "clarify", "tool_error", "injection", "approval")
-                         for case in cases)
+    assert {case.group for case in cases} == set(GROUPS)
